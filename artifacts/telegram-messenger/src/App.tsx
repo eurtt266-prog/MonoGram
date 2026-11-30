@@ -239,13 +239,15 @@ function Avatar({ profile, size = 'md' }: { profile?: Pick<Profile, 'id' | 'disp
 function MessageImage({ src }: { src: string }) {
   const [objectUrl, setObjectUrl] = useState('');
   const [failed, setFailed] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     let localUrl = '';
     setObjectUrl('');
     setFailed(false);
-    apiBlobRequest(src, controller.signal).then(blob => {
+    setProgress(null);
+    apiBlobRequest(src, controller.signal, setProgress).then(blob => {
       if (controller.signal.aborted) return;
       localUrl = URL.createObjectURL(blob);
       setObjectUrl(localUrl);
@@ -259,7 +261,27 @@ function MessageImage({ src }: { src: string }) {
   }, [src]);
 
   if (failed) return <span className="message-image-error">Не удалось загрузить фото</span>;
-  if (!objectUrl) return <span className="message-image-loading" role="status" aria-label="Загрузка фото"><LoaderCircle size={28}/></span>;
+  if (!objectUrl) {
+    const circumference = 2 * Math.PI * 17;
+    const percent = progress === null ? null : Math.round(progress * 100);
+    return <span className="message-image-loading" role="status" aria-label={percent === null ? 'Загрузка фото' : `Загрузка фото: ${percent}%`}>
+      <span className={`message-image-progress ${percent === null ? 'message-image-progress--indeterminate' : ''}`}>
+        <svg viewBox="0 0 40 40" aria-hidden="true">
+          <circle className="message-image-progress__track" cx="20" cy="20" r="17"/>
+          <circle
+            className="message-image-progress__value"
+            cx="20"
+            cy="20"
+            r="17"
+            style={{
+              strokeDasharray: percent === null ? '28 107' : circumference,
+              strokeDashoffset: circumference * (1 - (progress ?? 0.22)),
+            }}
+          />
+        </svg>
+      </span>
+    </span>;
+  }
   return <img className="message-image" src={objectUrl} alt="Фото в сообщении" onError={() => setFailed(true)} />;
 }
 
@@ -1018,9 +1040,6 @@ function ProfilePage() {
       <header className="tg-profile-header">
         <div className="tg-profile-avatar-wrap">
           <Avatar profile={displayedProfile} size="lg"/>
-          <button className="tg-profile-camera" type="button" onClick={openPhotoEditor} disabled={uploadingAvatar} aria-label="Изменить фото профиля">
-            <Camera size={18}/>
-          </button>
         </div>
         <h1>{profile?.displayName || 'Пользователь'}</h1>
         <span className="tg-profile-status">{formatPhone(user?.phone)} · ID {profile?.publicId}</span>

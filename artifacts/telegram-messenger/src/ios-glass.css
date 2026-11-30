@@ -501,12 +501,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .tg-profile-header { display: grid; justify-items: center; gap: 6px; padding: 10px 0 16px; text-align: center; }
 .tg-profile-avatar-wrap { position: relative; width: 100px; height: 100px; margin-bottom: 8px; }
 .tg-profile-avatar-wrap > .avatar { width: 100px; height: 100px; font-size: 36px; box-shadow: 0 12px 32px rgba(51, 144, 236, .28); }
-.tg-profile-camera {
-  position: absolute; right: -2px; bottom: -2px; width: 38px; height: 38px;
-  display: grid; place-items: center; padding: 0; border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, .58); background: color-mix(in srgb, var(--blue) 88%, transparent); color: #fff;
-  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
-}
 .tg-profile-header h1 { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.2; color: var(--text); }
 .tg-profile-status { font-size: 15px; color: var(--text-2); }
 .tg-profile-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
@@ -517,7 +511,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   transition: transform .15s;
 }
 .tg-profile-actions button:active { transform: scale(.95); }
-.tg-profile-actions button:disabled, .tg-profile-camera:disabled { opacity: .55; cursor: wait; }
+.tg-profile-actions button:disabled { opacity: .55; cursor: wait; }
 .tg-profile-actions button svg { width: 24px; height: 24px; flex: 0 0 24px; display: block; }
 .tg-profile-actions button span { width: 100%; flex: 0 0 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 18px; font-weight: 600; text-align: center; }
 .tg-profile-card { padding: 0; overflow: visible; border-radius: 24px; }
@@ -931,9 +925,25 @@ html, body { background-color: var(--bg-edge); color: var(--text); }
 .composer-image-preview button:active { transform: scale(.94); }
 .message-image-loading {
   display: grid; place-items: center; width: min(240px, 58vw); height: 145px; border-radius: 14px;
-  color: var(--blue); background: var(--hover);
+  color: var(--text); background: var(--hover);
 }
-.message-image-loading svg { animation: spin 1s linear infinite; }
+.message-image-progress {
+  width: 48px; height: 48px; display: grid; place-items: center; padding: 4px;
+  border: 1px solid rgba(255, 255, 255, .24); border-radius: 50%;
+  background: rgba(30, 36, 44, .42); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+}
+.message-image-progress svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.message-image-progress circle { fill: none; stroke-width: 2.5; }
+.message-image-progress__track { stroke: rgba(255, 255, 255, .36); }
+.message-image-progress__value {
+  stroke: #fff; stroke-linecap: round; transition: stroke-dashoffset .15s ease;
+}
+.message-image-progress--indeterminate svg { animation: message-image-progress-spin 1.1s linear infinite; }
+@keyframes message-image-progress-spin { to { transform: rotate(270deg); } }
+.message-image-progress--indeterminate .message-image-progress__value {
+  stroke-dasharray: 28 107;
+  stroke-dashoffset: 0 !important;
+}
 .message-image-error { display: block; padding: 8px 2px; color: var(--text-2); font-size: 13px; }
 
 @media (max-width: 680px) {
@@ -1131,6 +1141,7 @@ html, body { background-color: var(--bg-edge); color: var(--text); }
 
 .mono-settings-camera {
   position: absolute;
+  z-index: 2;
   right: -2px;
   bottom: 0;
   display: grid;
