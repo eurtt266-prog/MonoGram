@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef,
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Route, Switch, Router as WouterRouter, Link, useLocation, useParams } from 'wouter';
 import { AuthProvider, useAuth } from '@/lib/auth-context';
-import { useChats, useChannels, useCreateChannel, useCreatePost, useJoinChannel, useMessages, usePosts, useProfile, useSaveProfile, useSendMessage, useSendStars, useStartConversation, useUserSearch, useWallet } from '@/hooks/use-messenger';
+import { messengerKeys, useChats, useChannels, useCreateChannel, useCreatePost, useJoinChannel, useMessages, usePosts, useProfile, useSaveProfile, useSendMessage, useSendStars, useStartConversation, useUserSearch, useWallet } from '@/hooks/use-messenger';
 import { usePresence } from '@/hooks/use-presence';
 import { useChatReadState } from '@/hooks/use-chat-read-state';
 import { useUserPreferences, type ChatAccent, type ChatNameColor, type ChatWallpaper } from '@/hooks/use-user-preferences';
@@ -211,12 +211,28 @@ function userError(error: unknown, fallback: string, authMode?: 'request-code') 
 
 function Avatar({ profile, size = 'md' }: { profile?: Pick<Profile, 'id' | 'displayName' | 'avatarUrl'>; size?: 'sm' | 'md' | 'lg' }) {
   const [start, end] = avatarPalette[avatarColorIndex(profile)];
+  const [imageState, setImageState] = useState<{ src: string; status: 'loaded' | 'error' } | null>(null);
+  const avatarUrl = profile?.avatarUrl;
+  const currentImageState = imageState && imageState.src === avatarUrl ? imageState.status : null;
+  const imageFailed = Boolean(avatarUrl && currentImageState === 'error');
+  const imageLoading = Boolean(avatarUrl && !currentImageState);
   return <div
-    className={`avatar avatar-${size}`}
+    className={`avatar avatar-${size}${!profile ? ' avatar--loading' : ''}${imageLoading ? ' avatar--image-loading' : ''}`}
     style={{ background: `linear-gradient(145deg, ${start}, ${end})`, color: '#fff' }}
     aria-label={profile?.displayName || 'Профиль'}
+    aria-busy={!profile || imageLoading}
   >
-    {profile?.avatarUrl ? <img src={profile.avatarUrl} alt="" /> : initials(profile?.displayName)}
+    {profile?.displayName && (!avatarUrl || imageFailed || imageLoading) ? initials(profile.displayName) : null}
+    {!profile && <span className="avatar__placeholder" aria-hidden="true"/>}
+    {avatarUrl && !imageFailed && <img
+      key={avatarUrl}
+      src={avatarUrl}
+      alt=""
+      decoding="async"
+      onLoad={() => setImageState({ src: avatarUrl, status: 'loaded' })}
+      onError={() => setImageState({ src: avatarUrl, status: 'error' })}
+      style={{ opacity: currentImageState === 'loaded' ? 1 : 0 }}
+    />}
   </div>;
 }
 
@@ -243,8 +259,8 @@ function MessageImage({ src }: { src: string }) {
   }, [src]);
 
   if (failed) return <span className="message-image-error">Не удалось загрузить фото</span>;
-  if (!objectUrl) return <span className="message-image-loading" aria-label="Загрузка фото" />;
-  return <img className="message-image" src={objectUrl} alt="Фото в сообщении" loading="lazy" />;
+  if (!objectUrl) return <span className="message-image-loading" role="status" aria-label="Загрузка фото"><LoaderCircle size={28}/></span>;
+  return <img className="message-image" src={objectUrl} alt="Фото в сообщении" onError={() => setFailed(true)} />;
 }
 
 function AuthScreen() {
@@ -843,12 +859,18 @@ function ProfilePage() {
   const [bioNotice,setBioNotice] = useState('');
   const [usernameNotice,setUsernameNotice] = useState('');
   const [uploadingAvatar,setUploadingAvatar] = useState(false);
+  const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const bioMenuRef = useRef<HTMLDivElement>(null);
   const usernameMenuRef = useRef<HTMLDivElement>(null);
   const form = useForm<{username:string;avatarUrl:string}>({defaultValues:{username:'',avatarUrl:''}});
   const profile = query.data;
+  const displayedProfile = profile && avatarPreview ? { ...profile, avatarUrl: avatarPreview } : profile;
   const initialized = useRef('');
+  useEffect(() => {
+    if (!avatarPreview) return;
+    return () => URL.revokeObjectURL(avatarPreview);
+  }, [avatarPreview]);
   useEffect(()=>{if(profile && initialized.current !== profile.id){initialized.current=profile.id;form.reset({username:profile.username || '',avatarUrl:profile.avatarUrl||''});}},[profile,form]);
   useEffect(() => {
     if (!bioMenuOpen && !usernameMenuOpen) return;
@@ -915,11 +937,13 @@ function ProfilePage() {
   }
 
   async function uploadAvatarFile(file: File) {
+    if (!user) return;
     if (!file.type.startsWith('image/')) {
       setSaved(false);
       form.setError('root', { message: 'Выберите изображение.' });
       return;
     }
+    setAvatarPreview(URL.createObjectURL(file));
     setUploadingAvatar(true);
     form.clearErrors('root');
     try {
@@ -950,16 +974,18 @@ function ProfilePage() {
         reader.readAsDataURL(blob);
       });
 
-      await apiRequest<Profile>('/api/messenger/profile/avatar', {
+      const updatedProfile = await apiRequest<Profile>('/api/messenger/profile/avatar', {
         method: 'POST',
         body: JSON.stringify({ dataUrl }),
       });
-      await query.refetch();
+      client.setQueryData(messengerKeys.profile(user.id), updatedProfile);
+      void client.invalidateQueries({ queryKey: messengerKeys.chats(user.id) });
       setSaved(true);
     } catch (cause) {
       form.setError('root', { message: userError(cause, 'Не удалось загрузить аватарку.') });
     } finally {
       setUploadingAvatar(false);
+      setAvatarPreview(null);
     }
   }
   return <div className="page-content tg-profile-page">
@@ -991,7 +1017,7 @@ function ProfilePage() {
       </header>
       <header className="tg-profile-header">
         <div className="tg-profile-avatar-wrap">
-          <Avatar profile={profile} size="lg"/>
+          <Avatar profile={displayedProfile} size="lg"/>
           <button className="tg-profile-camera" type="button" onClick={openPhotoEditor} disabled={uploadingAvatar} aria-label="Изменить фото профиля">
             <Camera size={18}/>
           </button>
