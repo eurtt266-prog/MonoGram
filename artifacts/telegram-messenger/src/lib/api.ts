@@ -70,18 +70,56 @@ export async function apiRequest<T>(
   return payload as T;
 }
 
-export async function apiBlobRequest(path: string, signal?: AbortSignal): Promise<Blob> {
-  const headers = new Headers();
+export function apiBlobRequest(
+  path: string,
+  signal?: AbortSignal,
+  onProgress?: (progress: number | null) => void,
+): Promise<Blob> {
   const session = readStoredDemoSession();
-  if (session) headers.set('Authorization', `Bearer ${session.sessionToken}`);
 
-  const response = await fetch(path, { headers, signal });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null) as { error?: unknown } | null;
-    const message = typeof payload?.error === 'string'
-      ? payload.error
-      : response.status === 401 ? 'Сессия завершена. Войдите снова.' : 'Не удалось загрузить изображение.';
-    throw new ApiError(message, response.status);
-  }
-  return response.blob();
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    const cleanup = () => signal?.removeEventListener('abort', abort);
+    const abort = () => request.abort();
+    request.open('GET', path);
+    request.responseType = 'blob';
+    if (session) request.setRequestHeader('Authorization', `Bearer ${session.sessionToken}`);
+    request.onprogress = event => onProgress?.(
+      event.lengthComputable && event.total > 0 ? event.loaded / event.total : null,
+    );
+    request.onload = () => {
+      cleanup();
+      if (request.status >= 200 && request.status < 300) {
+        onProgress?.(1);
+        resolve(request.response as Blob);
+        return;
+      }
+      const payload = request.response instanceof Blob
+        ? request.response.text().then(text => {
+          try { return JSON.parse(text) as { error?: unknown }; } catch { return null; }
+        })
+        : Promise.resolve(null);
+      void payload.then(body => {
+        const message = typeof body?.error === 'string'
+          ? body.error
+          : request.status === 401 ? 'Сессия завершена. Войдите снова.' : 'Не удалось загрузить изображение.';
+        reject(new ApiError(message, request.status));
+      });
+    };
+    request.onerror = () => {
+      cleanup();
+      reject(new ApiError('Не удалось подключиться. Проверьте интернет и попробуйте снова.', 0));
+    };
+    request.onabort = () => {
+      cleanup();
+      reject(new DOMException('Загрузка отменена.', 'AbortError'));
+    };
+    if (signal?.aborted) {
+      cleanup();
+      reject(new DOMException('Загрузка отменена.', 'AbortError'));
+      return;
+    }
+    signal?.addEventListener('abort', abort, { once: true });
+    request.send();
+  });
 }
