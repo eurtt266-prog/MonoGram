@@ -6,8 +6,11 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: calc(8px + env(safe-area-inset-top, 0px)) 16px calc(24px + env(safe-area-inset-bottom, 0px));
-  color: #f5f5f5;
-  background: #000;
+  color: var(--text);
+  background:
+    radial-gradient(60% 40% at 85% 6%, color-mix(in srgb, var(--bg-c) 100%, transparent), transparent 70%),
+    radial-gradient(55% 45% at 6% 92%, color-mix(in srgb, var(--bg-b) 100%, transparent), transparent 70%),
+    linear-gradient(170deg, var(--bg-a), var(--bg-edge));
   -webkit-overflow-scrolling: touch;
 }
 
@@ -33,12 +36,12 @@
   place-items: center;
   border: 0;
   border-radius: 50%;
-  color: #f5f5f5;
+  color: var(--text);
   background: transparent;
 }
 
 .gift-shop__header button:hover {
-  background: #1d1d1d;
+  background: var(--hover);
 }
 
 .gift-shop__header h1 {
@@ -76,7 +79,7 @@
 .gift-shop__balance button {
   padding: 2px 0;
   border: 0;
-  color: #8ebdf5;
+  color: var(--blue);
   background: transparent;
   font-size: 12px;
 }
@@ -107,7 +110,7 @@
 .gift-shop__intro p {
   max-width: 700px;
   margin: 22px 0 0;
-  color: #e2e2e2;
+  color: var(--text-2);
   font-size: clamp(16px, 2.8vw, 22px);
   line-height: 1.35;
 }
@@ -123,14 +126,14 @@
   gap: 8px;
   margin: 0 0 24px;
   border: 0;
-  color: #b7b7b7;
+  color: var(--text-2);
   background: transparent;
   font-size: 12px;
 }
 
 .gift-shop__notice {
   margin: 18px 0 0;
-  color: #f0bc65;
+  color: var(--red);
   text-align: center;
   font-size: 13px;
 }
@@ -158,15 +161,17 @@
   padding: 0 18px;
   border: 0;
   border-radius: 24px;
-  color: #a7a7a7;
+  color: var(--text-2);
   background: transparent;
   font-size: 16px;
 }
 
 .gift-shop__brands button[aria-pressed="true"],
 .gift-shop__categories button[aria-pressed="true"] {
-  color: #f5f5f5;
-  background: #1b1b1b;
+  color: var(--text);
+  background: var(--glass-strong);
+  box-shadow: var(--glass-edge), 0 6px 18px rgba(30, 48, 80, .08);
+  border: 1px solid var(--glass-border);
 }
 
 .gift-shop__grid {
@@ -186,7 +191,11 @@
   gap: 12px;
   padding: clamp(15px, 3vw, 28px) 8px 18px;
   border-radius: 23px;
-  background: #191919;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-card);
+  box-shadow: var(--glass-edge), var(--glass-shadow);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
 }
 
 .gift-shop__emoji {
@@ -206,15 +215,16 @@
   gap: 8px;
   padding: 0 17px;
   border-radius: 28px;
-  color: #ffbd52;
-  background: #332719;
+  color: #d79324;
+  background: color-mix(in srgb, #ffb82e 16%, var(--glass-card));
+  border: 1px solid color-mix(in srgb, #ffb82e 38%, var(--glass-border));
   font-size: 21px;
   white-space: nowrap;
 }
 
 .gift-shop__empty {
   padding: 22px 12px;
-  color: #aaa;
+  color: var(--text-2);
   text-align: center;
 }
 
