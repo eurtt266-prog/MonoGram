@@ -100,6 +100,17 @@ export function getMessages(conversationId: string): Promise<DirectMessage[]> {
   return apiRequest(`/api/messenger/messages?conversationId=${encodeURIComponent(conversationId)}`);
 }
 
+export async function setTypingStatus(conversationId: string, isTyping: boolean): Promise<void> {
+  await apiRequest(`/api/messenger/conversations/${encodeURIComponent(conversationId)}/typing`, {
+    method: 'POST',
+    body: json({ isTyping }),
+  });
+}
+
+export function getTypingStatus(conversationId: string): Promise<{ isTyping: boolean }> {
+  return apiRequest(`/api/messenger/conversations/${encodeURIComponent(conversationId)}/typing`);
+}
+
 export function startConversation(username: string): Promise<string> {
   return apiRequest('/api/messenger/conversations', {
     method: 'POST',

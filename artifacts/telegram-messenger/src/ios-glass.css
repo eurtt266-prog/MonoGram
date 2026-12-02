@@ -434,6 +434,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .chat-top-person b { font-size: 17px; font-weight: 600; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-top-person span { font-size: 13px; color: var(--text-2); }
 .chat-top-person span.presence-online { color: var(--green); }
+.chat-top-person span.chat-typing-status { color: var(--blue); }
 .conversation-details { right: 4px; top: calc(100% + 8px); min-width: 250px; padding: 14px 16px; gap: 4px; }
 .conversation-details b { font-size: 17px; }
 .conversation-details span, .conversation-details small { color: var(--text-2); font-size: 14px; display: flex; align-items: center; gap: 6px; }

@@ -77,6 +77,16 @@ create table if not exists public.dm_messages (
 create index if not exists dm_messages_conversation_created_idx
   on public.dm_messages(conversation_id, created_at desc);
 
+create table if not exists public.dm_typing_indicators (
+  conversation_id uuid not null references public.dm_conversations(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  updated_at timestamptz not null default now(),
+  primary key (conversation_id, user_id)
+);
+
+create index if not exists dm_typing_indicators_updated_idx
+  on public.dm_typing_indicators(conversation_id, updated_at desc);
+
 create table if not exists public.channels (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references public.profiles(id) on delete cascade,
@@ -355,11 +365,13 @@ alter table public.star_wallets enable row level security;
 alter table public.dm_conversations enable row level security;
 alter table public.dm_members enable row level security;
 alter table public.dm_messages enable row level security;
+alter table public.dm_typing_indicators enable row level security;
 alter table public.channels enable row level security;
 alter table public.channel_members enable row level security;
 alter table public.channel_posts enable row level security;
 alter table public.star_transactions enable row level security;
 alter table public.star_reactions enable row level security;
+create index if not exists profiles_last_seen_idx on public.profiles(last_seen desc);
 
 drop policy if exists profiles_authenticated_read on public.profiles;
 create policy profiles_authenticated_read on public.profiles
