@@ -1,12 +1,12 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { Route, Switch, Router as WouterRouter, Link, useLocation, useParams } from 'wouter';
 import { AuthProvider, useAuth } from '@/lib/auth-context';
 import { messengerKeys, useChats, useChannels, useCreateChannel, useCreatePost, useJoinChannel, useMessages, usePosts, useProfile, useSaveProfile, useSendMessage, useSendStars, useStartConversation, useTypingStatus, useUserSearch, useWallet } from '@/hooks/use-messenger';
 import { usePresence } from '@/hooks/use-presence';
 import { useChatReadState } from '@/hooks/use-chat-read-state';
 import { useUserPreferences, type ChatAccent, type ChatNameColor, type ChatWallpaper } from '@/hooks/use-user-preferences';
-import { setTypingStatus, uploadMessagePhoto, type Channel, type ChannelPost, type Conversation, type DirectMessage, type Profile } from '@/lib/messenger';
+import { deleteConversation, deleteMessage, forwardMessage, setMessagePinned, setTypingStatus, toggleMessageReaction, uploadMessagePhoto, type Channel, type ChannelPost, type Conversation, type DirectMessage, type Profile } from '@/lib/messenger';
 import { apiBlobRequest, apiRequest } from '@/lib/api';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
@@ -17,14 +17,29 @@ import { useForm } from 'react-hook-form';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import NotFound from '@/pages/not-found';
-import { ArrowLeft, ArrowRight, AtSign, Bell, BriefcaseBusiness, Camera, Check, CheckCheck, ChevronDown, CircleUserRound, Compass, Copy, Crown, Database, Gift, Hash, ImagePlus, Languages, Laptop, LoaderCircle, LockKeyhole, LogOut, MessageCircle, MoreHorizontal, MoreVertical, PenLine, Phone, Plus, Search, Send, Settings2, Shield, Sparkles, Star, UserRound, Wallet, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, AtSign, Bell, BriefcaseBusiness, Camera, Check, CheckCheck, ChevronDown, ChevronRight, CircleUserRound, Compass, Copy, Crown, Database, Forward, Gift, Hash, ImagePlus, Languages, Laptop, LoaderCircle, LockKeyhole, LogOut, MessageCircle, MoreHorizontal, MoreVertical, PenLine, Pin, Phone, Plus, Reply, Search, Send, Settings2, Shield, Sparkles, Star, Trash2, UserRound, Wallet, X } from 'lucide-react';
 import { formatDistanceToNow, format, isToday, isYesterday } from 'date-fns';
 import { ru } from 'date-fns/locale';
 import './auth-screen.css';
 import './gift-shop.css';
 
 const client = new QueryClient({ defaultOptions: { queries: { staleTime: 12_000, retry: 1, refetchOnWindowFocus: true } } });
+const QUICK_REACTIONS = ['🙂', '😄', '🤔', '👏', '🥰', '🎉', '🙌'] as const;
+const ALL_REACTIONS = [
+  ...QUICK_REACTIONS, '😎', '😁', '😊', '😍', '😘', '🤗', '🤩', '😇', '🥳', '😌', '😋', '😜', '🤪',
+  '🤓', '🧐', '😏', '😴', '😮', '😅', '😂', '🤣', '🥲', '😭', '😤', '😡', '🤯', '😱', '😨', '😰',
+  '😥', '😓', '🤤', '😷', '🤒', '🤕', '🤢', '🤮', '🤧', '😵', '🥴', '🤠', '🥺', '🤫', '🤭', '🫢',
+  '🫣', '🤥', '😶', '😐', '😑', '🙄', '😬', '🤐', '🫡', '🤨', '😈', '👻', '💀', '🤖', '💩', '👽',
+  '🎃', '😺', '😸', '😹', '😻', '😼', '😽', '🙀', '😿', '😾', '❤️', '🧡', '💛', '💚', '💙', '💜',
+  '🖤', '🤍', '🤎', '💔', '💕', '💞', '💓', '💗', '💖', '💘', '💝', '💟', '💯', '🔥', '✨', '⭐',
+  '🌟', '⚡', '☀️', '🌈', '☕', '🍕', '🍓', '🍰', '🎂', '🍉', '⚽', '🏆', '🎁', '🎈', '🎵', '🎶',
+  '🚀', '🌍', '🌸', '🌹', '🌻', '🌺', '🍀', '🌿', '🐱', '🐶', '🐼', '🦊', '🐸', '🦄', '🐻', '🐵',
+  '🙈', '🙉', '🙊', '👍', '👎', '👋', '🤝', '🙏', '💪', '✌️', '🤞', '🤟', '🤘', '👌', '🫶', '👐',
+  '🫰', '🫵', '🖐️', '✋',
+] as const;
 
 function useDismissOnOutside<T extends HTMLElement>(open: boolean, onDismiss: () => void) {
   const elementRef = useRef<T>(null);
@@ -562,12 +577,23 @@ function AppShell({ children }: { children: React.ReactNode }) {
 
 function ChatWorkspace() {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const [path, setPath] = useLocation();
   const [search, setSearch] = useState('');
   const [showChatMenu, setShowChatMenu] = useState(false);
   const [showConversationDetails, setShowConversationDetails] = useState(false);
   const chatMenuRef = useDismissOnOutside<HTMLDivElement>(showChatMenu, () => setShowChatMenu(false));
   const conversationDetailsRef = useDismissOnOutside<HTMLElement>(showConversationDetails, () => setShowConversationDetails(false));
+  const [messageMenuId, setMessageMenuId] = useState<string | null>(null);
+  const [showAllReactions, setShowAllReactions] = useState(false);
+  const messageMenuRef = useDismissOnOutside<HTMLDivElement>(Boolean(messageMenuId), () => {
+    setMessageMenuId(null);
+    setShowAllReactions(false);
+  });
+  const [replyTarget, setReplyTarget] = useState<DirectMessage | null>(null);
+  const [forwardTarget, setForwardTarget] = useState<DirectMessage | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<'chat' | 'message' | null>(null);
+  const [deleteMessageTarget, setDeleteMessageTarget] = useState<DirectMessage | null>(null);
   const [username, setUsername] = useState('');
   const [newChat, setNewChat] = useState(false);
   const [startError, setStartError] = useState('');
@@ -588,6 +614,7 @@ function ChatWorkspace() {
   const [pendingImage, setPendingImage] = useState<{ file: File; preview: string; uploadedPath?: string } | null>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [error, setError] = useState('');
+  const [errorCanRetrySend, setErrorCanRetrySend] = useState(false);
   const setUnreadChatsCount = useContext(UnreadChatsCountContext);
   const { markRead, unreadCountFor } = useChatReadState(user?.id || '');
   const messageAreaRef = useRef<HTMLDivElement>(null);
@@ -610,7 +637,15 @@ function ChatWorkspace() {
       .includes(normalizedChatSearch)
   )), [chats, normalizedChatSearch]);
   const unreadChatsCount = chats.filter(chat => unreadCountFor(chat) > 0).length;
-  useEffect(() => { setDraft(''); setError(''); setPendingImage(null); }, [id]);
+  useEffect(() => {
+    setDraft('');
+    setError('');
+    setErrorCanRetrySend(false);
+    setPendingImage(null);
+    setReplyTarget(null);
+    setMessageMenuId(null);
+    setForwardTarget(null);
+  }, [id]);
   function queueTypingStatus(conversationId: string, isTyping: boolean) {
     const request = typingRequestsRef.current
       .catch(() => undefined)
@@ -674,6 +709,7 @@ function ChatWorkspace() {
     if (!user || !id || (!draft.trim() && !pendingImage) || sendMessage.isPending || uploadingImage) return;
     stopTyping();
     setError('');
+    setErrorCanRetrySend(false);
     try {
       let imagePath: string | undefined;
       if (pendingImage) {
@@ -690,12 +726,17 @@ function ChatWorkspace() {
         authorId: user.id,
         content: draft.trim(),
         imagePath,
+        replyToMessageId: replyTarget?.id,
       });
       setDraft('');
       setPendingImage(null);
+      setReplyTarget(null);
       if (imageInputRef.current) imageInputRef.current.value = '';
     }
-    catch (e) { setError(userError(e, 'Не удалось отправить сообщение.')); }
+    catch (e) {
+      setError(userError(e, 'Не удалось отправить сообщение.'));
+      setErrorCanRetrySend(true);
+    }
     finally { setUploadingImage(false); }
   }
   function selectImage(event: ChangeEvent<HTMLInputElement>) {
@@ -719,6 +760,84 @@ function ChatWorkspace() {
     catch (e) { setStartError(userError(e, 'Не удалось начать переписку.')); }
   }
   const messages = messagesQuery.data || [];
+  function openMessageMenu(messageId: string) {
+    setMessageMenuId(messageId);
+    setShowAllReactions(false);
+  }
+  function closeMessageMenu() {
+    setMessageMenuId(null);
+    setShowAllReactions(false);
+  }
+  async function reactToMessage(message: DirectMessage, emoji: string) {
+    closeMessageMenu();
+    try {
+      await toggleMessageReaction(message.id, emoji);
+      await queryClient.invalidateQueries({ queryKey: messengerKeys.messages(message.conversationId) });
+    } catch (cause) {
+      setError(userError(cause, 'Не удалось добавить реакцию.'));
+      setErrorCanRetrySend(false);
+    }
+  }
+  async function pinMessage(message: DirectMessage) {
+    closeMessageMenu();
+    try {
+      await setMessagePinned(message.id, !message.isPinned);
+      await queryClient.invalidateQueries({ queryKey: messengerKeys.messages(message.conversationId) });
+    } catch (cause) {
+      setError(userError(cause, 'Не удалось изменить закрепление сообщения.'));
+      setErrorCanRetrySend(false);
+    }
+  }
+  async function copyMessage(message: DirectMessage) {
+    closeMessageMenu();
+    try {
+      await navigator.clipboard.writeText(message.content);
+    } catch (cause) {
+      setError(userError(cause, 'Не удалось скопировать сообщение.'));
+      setErrorCanRetrySend(false);
+    }
+  }
+  async function confirmDeletion() {
+    const action = confirmDelete;
+    setConfirmDelete(null);
+    if (action === 'chat') {
+      try {
+        await deleteConversation(id);
+        await queryClient.invalidateQueries({ queryKey: messengerKeys.chats(user?.id || '') });
+        setPath('/');
+      } catch (cause) {
+        setError(userError(cause, 'Не удалось удалить переписку.'));
+        setErrorCanRetrySend(false);
+      }
+    } else if (action === 'message' && deleteMessageTarget) {
+      try {
+        await deleteMessage(deleteMessageTarget.id);
+        queryClient.setQueryData<DirectMessage[]>(messengerKeys.messages(deleteMessageTarget.conversationId), old =>
+          old?.filter(message => message.id !== deleteMessageTarget.id),
+        );
+        await queryClient.invalidateQueries({ queryKey: messengerKeys.chats(user?.id || '') });
+      } catch (cause) {
+        setError(userError(cause, 'Не удалось удалить сообщение.'));
+        setErrorCanRetrySend(false);
+      } finally {
+        setDeleteMessageTarget(null);
+      }
+    }
+  }
+  async function sendForward(targetConversationId: string) {
+    if (!forwardTarget) return;
+    try {
+      await forwardMessage(forwardTarget.id, targetConversationId);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: messengerKeys.chats(user?.id || '') }),
+        queryClient.invalidateQueries({ queryKey: messengerKeys.messages(targetConversationId) }),
+      ]);
+      setForwardTarget(null);
+    } catch (cause) {
+      setError(userError(cause, 'Не удалось переслать сообщение.'));
+      setErrorCanRetrySend(false);
+    }
+  }
   return <div className={`chat-layout ${id ? 'chat-open' : ''}`}>
     <aside className="chat-sidebar">
       <div className="chat-sidebar-top">
@@ -832,14 +951,76 @@ function ChatWorkspace() {
     </aside>
     <section className="chat-stage">
       {current ? <>
-         <header className="chat-topbar glass-surface" ref={conversationDetailsRef}><button className="mobile-back" onClick={() => setPath('/')} aria-label="Назад к перепискам" data-testid="button-back-chats"><ArrowLeft size={19}/></button><Avatar profile={current.person} size="sm"/><div className="chat-top-person"><b>{current.person.displayName}</b><span className={peerIsTyping ? 'chat-typing-status' : isUserOnline(current.person.lastSeen) ? 'presence-online' : ''}>{peerIsTyping ? 'печатает…' : userPresenceLabel(current.person.lastSeen)}</span></div><button className="quiet-icon" onClick={() => setShowConversationDetails(value => !value)} aria-label="Информация о собеседнике" aria-expanded={showConversationDetails} data-testid="button-conversation-options"><MoreHorizontal size={20}/></button>{showConversationDetails && <div className="conversation-details"><b>{current.person.displayName}</b><span>{profileIdentifier(current.person)}</span>{current.person.bio && <p>{current.person.bio}</p>}<small><Shield size={13}/> Личная переписка</small></div>}</header>
+         <header className="chat-topbar glass-surface" ref={conversationDetailsRef}>
+          <button className="mobile-back" onClick={() => setPath('/')} aria-label="Назад к перепискам" data-testid="button-back-chats"><ArrowLeft size={19}/></button>
+          <Avatar profile={current.person} size="sm"/>
+          <div className="chat-top-person"><b>{current.person.displayName}</b><span className={peerIsTyping ? 'chat-typing-status' : isUserOnline(current.person.lastSeen) ? 'presence-online' : ''}>{peerIsTyping ? 'печатает…' : userPresenceLabel(current.person.lastSeen)}</span></div>
+          <button className="quiet-icon" onClick={() => setShowConversationDetails(value => !value)} aria-label="Информация о собеседнике" aria-expanded={showConversationDetails} data-testid="button-conversation-options"><MoreHorizontal size={20}/></button>
+          {showConversationDetails && <div className="conversation-details">
+            <b>{current.person.displayName}</b><span>{profileIdentifier(current.person)}</span>
+            {current.person.bio && <p>{current.person.bio}</p>}
+            <small><Shield size={13}/> Личная переписка</small>
+            <button type="button" className="message-delete-chat" onClick={() => { setShowConversationDetails(false); setConfirmDelete('chat'); }}>
+              <Trash2 size={16}/> Удалить переписку у обоих
+            </button>
+          </div>}
+         </header>
          <div className="message-area" ref={messageAreaRef}>
           {messagesQuery.isLoading ? <div className="message-skeleton"><i/><i/><i/></div> : messagesQuery.isError ? <StateBlock title="Не удалось загрузить сообщения" detail="Переписка сохранена. Попробуйте ещё раз." action="Повторить" onAction={() => messagesQuery.refetch()} /> : messages.length === 0 ? <div className="chat-welcome"><span className="welcome-symbol"><MessageCircle size={23}/></span><span className="overline">ЛИЧНАЯ ПЕРЕПИСКА</span><h2>Поздоровайтесь с {current.person.displayName.split(' ')[0]}.</h2><p>Эту переписку видите только вы и собеседник.</p></div> : <div className="message-thread">{messages.map((message: DirectMessage) => {
             const mine = message.authorId === user?.id;
-             return <div className={`message-row ${mine ? 'mine' : ''}`} key={message.id} data-testid={`message-${message.id}`}><div className="message-bubble">{message.imageUrl && <MessageImage src={message.imageUrl} />}{message.content && <p>{message.content}</p>}<time>{clock(message.createdAt)} {mine && <Check size={12}/>}</time></div></div>;
+            return <div
+              className={`message-row ${mine ? 'mine' : ''}`}
+              key={message.id}
+              data-testid={`message-${message.id}`}
+              onClick={event => { if (event.target === event.currentTarget) openMessageMenu(message.id); }}
+              onContextMenu={event => { event.preventDefault(); openMessageMenu(message.id); }}
+            >
+              <div className="message-bubble">
+                {message.isPinned && <span className="message-pinned-label"><Pin size={12}/> Закреплено</span>}
+                {message.forwardedFrom && <span className="message-forwarded-label">Переслано от {message.forwardedFrom}</span>}
+                {message.replyTo && <div className="message-reply-preview"><b>{message.replyTo.authorName}</b><span>{message.replyTo.content || 'Сообщение'}</span></div>}
+                {message.imageUrl && <MessageImage src={message.imageUrl} />}
+                {message.content && <p>{message.content}</p>}
+                <time>{clock(message.createdAt)} {mine && <Check size={12}/>}</time>
+                {Boolean(message.reactions?.length) && <div className="message-reactions">
+                  {message.reactions?.map(reaction => <button
+                    type="button"
+                    key={reaction.emoji}
+                    className={reaction.reactedByMe ? 'is-reacted' : ''}
+                    aria-label={`${reaction.emoji}, ${reaction.count} реакций`}
+                    onClick={() => void reactToMessage(message, reaction.emoji)}
+                  >{reaction.emoji}<span>{reaction.count}</span></button>)}
+                </div>}
+              </div>
+              {messageMenuId === message.id && <div
+                ref={messageMenuRef}
+                className={`message-action-panel ${mine ? 'message-action-panel--mine' : ''}`}
+                role="menu"
+                onClick={event => event.stopPropagation()}
+              >
+                <div className="message-quick-reactions">
+                  {QUICK_REACTIONS.map(emoji => <button type="button" key={emoji} aria-label={`Реакция ${emoji}`} onClick={() => void reactToMessage(message, emoji)}>{emoji}</button>)}
+                  <button type="button" className="message-reaction-expand" aria-label="Все реакции" aria-expanded={showAllReactions} onClick={() => setShowAllReactions(value => !value)}><ChevronRight size={17}/></button>
+                </div>
+                {showAllReactions && <div className="message-reaction-picker">
+                  {Array.from(new Set(ALL_REACTIONS)).map(emoji => <button type="button" key={emoji} aria-label={`Реакция ${emoji}`} onClick={() => void reactToMessage(message, emoji)}>{emoji}</button>)}
+                </div>}
+                <div className="message-action-items">
+                  <button role="menuitem" onClick={() => { setReplyTarget(message); closeMessageMenu(); }}><Reply size={17}/> Ответить</button>
+                  <button role="menuitem" onClick={() => void copyMessage(message)}><Copy size={17}/> Копировать</button>
+                  <button role="menuitem" onClick={() => { setForwardTarget(message); closeMessageMenu(); }}><Forward size={17}/> Переслать</button>
+                  <button role="menuitem" onClick={() => void pinMessage(message)}><Pin size={17}/> {message.isPinned ? 'Открепить' : 'Закрепить'}</button>
+                  {mine && <button role="menuitem" className="is-destructive" onClick={() => { setDeleteMessageTarget(message); setConfirmDelete('message'); closeMessageMenu(); }}><Trash2 size={17}/> Удалить</button>}
+                </div>
+              </div>}
+            </div>;
           })}</div>}
         </div>
-         <form className={`composer ${pendingImage ? 'composer--with-image' : ''}`} onSubmit={send}>
+         <form className={`composer ${pendingImage ? 'composer--with-image' : ''} ${replyTarget ? 'composer--with-reply' : ''}`} onSubmit={send}>
+           {replyTarget && <div className="composer-reply-preview">
+             <span><b>Ответ {replyTarget.authorName}</b><small>{replyTarget.content || (replyTarget.imageUrl ? 'Фото' : 'Сообщение')}</small></span>
+             <button type="button" aria-label="Отменить ответ" onClick={() => setReplyTarget(null)}><X size={16}/></button>
+           </div>}
            {pendingImage && <div className="composer-image-preview"><img src={pendingImage.preview} alt="Фото для отправки"/><span>{pendingImage.file.name}</span><button type="button" aria-label="Убрать фото" onClick={() => setPendingImage(null)} data-testid="button-remove-chat-image"><X size={16}/></button></div>}
            <div className="composer-main">
              <input ref={imageInputRef} className="composer-file-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={selectImage} aria-label="Выбрать фото"/>
@@ -849,7 +1030,7 @@ function ChatWorkspace() {
              <button className="send-circle" type="submit" disabled={(!draft.trim() && !pendingImage) || sendMessage.isPending || uploadingImage} aria-label="Отправить сообщение" data-testid="button-send-message">{sendMessage.isPending || uploadingImage ? <LoaderCircle className="spin" size={17}/> : <Send size={17}/>}</button>
            </div>
          </form>
-        {error && <div className="inline-error" role="alert">{error}<button onClick={() => void send()} data-testid="button-retry-message">Попробовать снова</button></div>}
+        {error && <div className="inline-error" role="alert">{error}{errorCanRetrySend && <button onClick={() => void send()} data-testid="button-retry-message">Попробовать снова</button>}</div>}
       </> : <div className="conversation-empty">
         <img className="welcome-empty-image" src={welcomeArtwork} alt="Цыпленок в скорлупе"/>
         <h2>Добро пожаловать</h2>
@@ -864,6 +1045,34 @@ function ChatWorkspace() {
       {startError && <p className="form-error" role="alert">{startError}</p>}
       <button className="primary-button full-button" onClick={() => void beginChat()} disabled={!username.trim() || startConversation.isPending} data-testid="button-start-conversation">{startConversation.isPending ? <LoaderCircle className="spin" size={16}/> : <MessageCircle size={16}/>} Начать переписку</button>
     </section></div>}
+    <Dialog open={Boolean(forwardTarget)} onOpenChange={open => { if (!open) setForwardTarget(null); }}>
+      <DialogContent className="message-forward-dialog">
+        <DialogTitle>Переслать сообщение</DialogTitle>
+        <DialogDescription>{forwardTarget?.content || (forwardTarget?.imageUrl ? 'Фото' : 'Выберите чат получателя.')}</DialogDescription>
+        <div className="message-forward-list">
+          {chats.filter(chat => chat.id !== id).map(chat => <button type="button" className="message-forward-chat" key={chat.id} onClick={() => void sendForward(chat.id)}>
+            <Avatar profile={chat.person} size="sm"/>
+            <span><b>{chat.person.displayName}</b><small>{profileIdentifier(chat.person)}</small></span>
+            <Forward size={17}/>
+          </button>)}
+          {chats.filter(chat => chat.id !== id).length === 0 && <p>Нет других чатов для пересылки.</p>}
+        </div>
+      </DialogContent>
+    </Dialog>
+    <AlertDialog open={Boolean(confirmDelete)} onOpenChange={open => { if (!open) { setConfirmDelete(null); setDeleteMessageTarget(null); } }}>
+      <AlertDialogContent className="message-delete-confirm">
+        <AlertDialogHeader>
+          <AlertDialogTitle>{confirmDelete === 'chat' ? 'Удалить переписку у обоих?' : 'Удалить сообщение?'}</AlertDialogTitle>
+          <AlertDialogDescription>{confirmDelete === 'chat'
+            ? 'Переписка и все её сообщения будут безвозвратно удалены у вас и собеседника.'
+            : 'Это сообщение будет удалено для всех участников переписки.'}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Отмена</AlertDialogCancel>
+          <AlertDialogAction className="message-delete-confirm-action" onClick={() => void confirmDeletion()}>Удалить</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </div>;
 }
 

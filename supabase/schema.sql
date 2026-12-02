@@ -71,11 +71,30 @@ create table if not exists public.dm_messages (
   conversation_id uuid not null references public.dm_conversations(id) on delete cascade,
   author_id uuid not null references public.profiles(id) on delete cascade,
   content text not null check (length(trim(content)) between 1 and 4000),
+  reply_to_message_id uuid references public.dm_messages(id) on delete set null,
+  forwarded_from text,
+  is_pinned boolean not null default false,
   created_at timestamptz not null default now()
 );
 
+alter table public.dm_messages add column if not exists reply_to_message_id uuid
+  references public.dm_messages(id) on delete set null;
+alter table public.dm_messages add column if not exists forwarded_from text;
+alter table public.dm_messages add column if not exists is_pinned boolean not null default false;
+
 create index if not exists dm_messages_conversation_created_idx
   on public.dm_messages(conversation_id, created_at desc);
+
+create table if not exists public.dm_message_reactions (
+  message_id uuid not null references public.dm_messages(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  emoji text not null,
+  created_at timestamptz not null default now(),
+  primary key (message_id, user_id, emoji)
+);
+
+create index if not exists dm_message_reactions_message_idx
+  on public.dm_message_reactions(message_id);
 
 create table if not exists public.dm_typing_indicators (
   conversation_id uuid not null references public.dm_conversations(id) on delete cascade,
@@ -365,6 +384,7 @@ alter table public.star_wallets enable row level security;
 alter table public.dm_conversations enable row level security;
 alter table public.dm_members enable row level security;
 alter table public.dm_messages enable row level security;
+alter table public.dm_message_reactions enable row level security;
 alter table public.dm_typing_indicators enable row level security;
 alter table public.channels enable row level security;
 alter table public.channel_members enable row level security;
@@ -400,6 +420,15 @@ drop policy if exists dm_messages_member_insert on public.dm_messages;
 create policy dm_messages_member_insert on public.dm_messages
   for insert to authenticated
   with check (author_id = auth.uid() and public.is_current_dm_member(conversation_id));
+drop policy if exists dm_message_reactions_member_read on public.dm_message_reactions;
+create policy dm_message_reactions_member_read on public.dm_message_reactions
+  for select to authenticated using (
+    exists (
+      select 1
+      from public.dm_messages
+      where id = message_id and public.is_current_dm_member(conversation_id)
+    )
+  );
 
 drop policy if exists channels_authenticated_read on public.channels;
 create policy channels_authenticated_read on public.channels
@@ -428,6 +457,7 @@ grant select, update on public.profiles to authenticated;
 grant select on public.star_wallets, public.star_transactions to authenticated;
 grant select on public.dm_conversations, public.dm_members, public.dm_messages to authenticated;
 grant insert on public.dm_messages to authenticated;
+grant select on public.dm_message_reactions to authenticated;
 grant select on public.channels, public.channel_members, public.channel_posts, public.star_reactions to authenticated;
 grant insert on public.channel_posts to authenticated;
 

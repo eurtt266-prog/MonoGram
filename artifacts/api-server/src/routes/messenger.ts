@@ -20,6 +20,19 @@ const router: IRouter = Router();
 const profileFields = 'id, public_id, username, display_name, bio, avatar_url, last_seen';
 const imageMessagePrefix = 'MONOGRAM_IMAGE_V1:';
 const allowedImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const messageReactionEmoji = new Set([
+  '🙂', '😄', '🤔', '👏', '🥰', '🎉', '🙌', '😎', '😁', '😊', '😍', '😘', '🤗', '🤩',
+  '😇', '🥳', '😌', '😋', '😜', '🤪', '🤓', '🧐', '😏', '😴', '😮', '😅', '😂', '🤣',
+  '🥲', '😭', '😤', '😡', '🤯', '😱', '😨', '😰', '😥', '😓', '🤤', '😷', '🤒', '🤕',
+  '🤢', '🤮', '🤧', '😵', '🥴', '🤠', '🥺', '🤫', '🤭', '🫢', '🫣', '🤥', '😶', '😐',
+  '😑', '🙄', '😬', '🤐', '🫡', '🤨', '😈', '👻', '💀', '🤖', '💩', '👽', '🎃', '😺',
+  '😸', '😹', '😻', '😼', '😽', '🙀', '😿', '😾', '❤️', '🧡', '💛', '💚', '💙', '💜',
+  '🖤', '🤍', '🤎', '💔', '💕', '💞', '💓', '💗', '💖', '💘', '💝', '💟', '💯', '🔥',
+  '✨', '⭐', '🌟', '⚡', '☀️', '🌈', '☕', '🍕', '🍓', '🍰', '🎂', '🍉', '⚽', '🏆',
+  '🎁', '🎈', '🎵', '🎶', '🚀', '🌍', '🌸', '🌹', '🌻', '🌺', '🍀', '🌿', '🐱', '🐶',
+  '🐼', '🦊', '🐸', '🦄', '🐻', '🐵', '🙈', '🙉', '🙊', '👍', '👎', '👋', '🤝', '🙏',
+  '💪', '✌️', '🤞', '🤟', '🤘', '👌', '🫶', '👐', '🙌', '🫰', '🫵', '👏', '🖐️', '✋',
+]);
 const maxImageBytes = 10 * 1024 * 1024;
 const messageImagesBucket = 'monogram-message-images';
 const supabaseImagePathPrefix = '/supabase/uploads/';
@@ -387,7 +400,7 @@ router.get('/messages', handleRoute(async (req, res) => {
   if (!conversationId || !(await isMember(conversationId, id))) throw apiError('Переписка не найдена.', 404);
   const [messagesResult, peerResult] = await Promise.all([
     supabaseAdmin.from('dm_messages')
-      .select('id, conversation_id, author_id, content, created_at')
+      .select('id, conversation_id, author_id, content, created_at, reply_to_message_id, forwarded_from, is_pinned')
       .eq('conversation_id', conversationId)
       .order('created_at', { ascending: true })
       .limit(500),
@@ -401,16 +414,45 @@ router.get('/messages', handleRoute(async (req, res) => {
   checkError(peerResult.error);
   const rows = messagesResult.data;
   const messages = rows ?? [];
-  const peerLastReadAt = peerResult.data?.last_read_at;
-  const authorIds = [...new Set(messages.map(row => row.author_id))];
+  const messageIds = messages.map(row => row.id);
+  const replyIds = [...new Set(messages.map(row => row.reply_to_message_id).filter((value): value is string => Boolean(value)))];
+  const [reactionsResult, repliesResult] = await Promise.all([
+    messageIds.length
+      ? supabaseAdmin.from('dm_message_reactions').select('message_id, user_id, emoji').in('message_id', messageIds)
+      : Promise.resolve({ data: [], error: null }),
+    replyIds.length
+      ? supabaseAdmin.from('dm_messages').select('id, author_id, content').in('id', replyIds)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  checkError(reactionsResult.error);
+  checkError(repliesResult.error);
+  const replyRows = repliesResult.data ?? [];
+  const authorIds = [...new Set([
+    ...messages.map(row => row.author_id),
+    ...replyRows.map(row => row.author_id),
+  ])];
   const { data: profiles, error: profilesError } = authorIds.length
     ? await supabaseAdmin.from('profiles').select(profileFields).in('id', authorIds)
     : { data: [], error: null };
   checkError(profilesError);
   const profileById = new Map((profiles ?? []).map(row => [row.id, toProfile(row as ProfileRow)]));
+  const replyById = new Map(replyRows.map(row => [row.id, row]));
+  const reactionsByMessage = new Map<string, Map<string, { count: number; reactedByMe: boolean }>>();
+  for (const reaction of reactionsResult.data ?? []) {
+    const emojiReactions = reactionsByMessage.get(reaction.message_id) ?? new Map();
+    const current = emojiReactions.get(reaction.emoji) ?? { count: 0, reactedByMe: false };
+    current.count += 1;
+    current.reactedByMe ||= reaction.user_id === id;
+    emojiReactions.set(reaction.emoji, current);
+    reactionsByMessage.set(reaction.message_id, emojiReactions);
+  }
+  const peerLastReadAt = peerResult.data?.last_read_at;
   res.json(messages.map(row => {
     const author = profileById.get(row.author_id);
     const decoded = decodeMessageContent(row.content);
+    const reply = row.reply_to_message_id ? replyById.get(row.reply_to_message_id) : null;
+    const replyAuthor = reply ? profileById.get(reply.author_id) : null;
+    const decodedReply = reply ? decodeMessageContent(reply.content) : null;
     return {
       id: row.id,
       conversationId: row.conversation_id,
@@ -420,6 +462,15 @@ router.get('/messages', handleRoute(async (req, res) => {
       content: decoded.content,
       imageUrl: imageUrlFor(row.id, decoded.imagePath),
       createdAt: row.created_at,
+      replyTo: reply ? {
+        id: reply.id,
+        authorName: replyAuthor?.displayName ?? 'Пользователь',
+        content: decodedReply?.content || (decodedReply?.imagePath ? 'Фото' : ''),
+      } : null,
+      forwardedFrom: row.forwarded_from,
+      isPinned: row.is_pinned,
+      reactions: [...(reactionsByMessage.get(row.id) ?? new Map()).entries()]
+        .map(([emoji, reaction]) => ({ emoji, ...reaction })),
       isRead: row.author_id === id
         && typeof peerLastReadAt === 'string'
         && Date.parse(peerLastReadAt) >= Date.parse(row.created_at),
@@ -430,6 +481,104 @@ router.get('/messages', handleRoute(async (req, res) => {
         : null,
     };
   }));
+}));
+
+router.delete('/conversations/:conversationId', handleRoute(async (req, res) => {
+  const id = userId(req);
+  const conversationId = String(req.params.conversationId || '');
+  if (!conversationId || !(await isMember(conversationId, id))) throw apiError('Переписка не найдена.', 404);
+  const { error } = await supabaseAdmin.from('dm_conversations').delete().eq('id', conversationId);
+  checkError(error);
+  res.json({ ok: true });
+}));
+
+router.delete('/messages/:messageId', handleRoute(async (req, res) => {
+  const id = userId(req);
+  const { data, error } = await supabaseAdmin.from('dm_messages')
+    .select('id, conversation_id, author_id')
+    .eq('id', req.params.messageId)
+    .maybeSingle();
+  checkError(error);
+  if (!data || !(await isMember(data.conversation_id, id))) throw apiError('Сообщение не найдено.', 404);
+  if (data.author_id !== id) throw apiError('Можно удалить только своё сообщение.', 403);
+  const { error: deleteError } = await supabaseAdmin.from('dm_messages').delete().eq('id', data.id);
+  checkError(deleteError);
+  res.json({ ok: true, conversationId: data.conversation_id });
+}));
+
+router.patch('/messages/:messageId/pin', handleRoute(async (req, res) => {
+  const id = userId(req);
+  const isPinned = req.body?.isPinned;
+  if (typeof isPinned !== 'boolean') throw apiError('Некорректный статус закрепления.');
+  const { data, error } = await supabaseAdmin.from('dm_messages')
+    .select('id, conversation_id')
+    .eq('id', req.params.messageId)
+    .maybeSingle();
+  checkError(error);
+  if (!data || !(await isMember(data.conversation_id, id))) throw apiError('Сообщение не найдено.', 404);
+  const { error: updateError } = await supabaseAdmin.from('dm_messages')
+    .update({ is_pinned: isPinned })
+    .eq('id', data.id);
+  checkError(updateError);
+  res.json({ ok: true, isPinned });
+}));
+
+router.post('/messages/:messageId/reactions', handleRoute(async (req, res) => {
+  const id = userId(req);
+  const emoji = typeof req.body?.emoji === 'string' ? req.body.emoji : '';
+  if (!messageReactionEmoji.has(emoji)) throw apiError('Выберите стандартную эмодзи-реакцию.');
+  const { data: message, error: messageError } = await supabaseAdmin.from('dm_messages')
+    .select('id, conversation_id')
+    .eq('id', req.params.messageId)
+    .maybeSingle();
+  checkError(messageError);
+  if (!message || !(await isMember(message.conversation_id, id))) throw apiError('Сообщение не найдено.', 404);
+  const { data: existing, error: existingError } = await supabaseAdmin.from('dm_message_reactions')
+    .select('message_id')
+    .eq('message_id', message.id)
+    .eq('user_id', id)
+    .eq('emoji', emoji)
+    .maybeSingle();
+  checkError(existingError);
+  const result = existing
+    ? await supabaseAdmin.from('dm_message_reactions').delete()
+      .eq('message_id', message.id).eq('user_id', id).eq('emoji', emoji)
+    : await supabaseAdmin.from('dm_message_reactions').insert({
+      message_id: message.id,
+      user_id: id,
+      emoji,
+    });
+  checkError(result.error);
+  res.json({ ok: true, reacted: !existing });
+}));
+
+router.post('/messages/:messageId/forward', handleRoute(async (req, res) => {
+  const id = userId(req);
+  const targetConversationId = typeof req.body?.conversationId === 'string' ? req.body.conversationId : '';
+  const { data: source, error: sourceError } = await supabaseAdmin.from('dm_messages')
+    .select('id, conversation_id, content, author_id')
+    .eq('id', req.params.messageId)
+    .maybeSingle();
+  checkError(sourceError);
+  if (!source || !(await isMember(source.conversation_id, id))) throw apiError('Сообщение не найдено.', 404);
+  if (!(await isMember(targetConversationId, id))) throw apiError('Чат для пересылки не найден.', 404);
+  const { data: sourceAuthor, error: authorError } = await supabaseAdmin.from('profiles')
+    .select('display_name')
+    .eq('id', source.author_id)
+    .maybeSingle();
+  checkError(authorError);
+  const { data, error } = await supabaseAdmin.from('dm_messages')
+    .insert({
+      conversation_id: targetConversationId,
+      author_id: id,
+      content: source.content,
+      forwarded_from: sourceAuthor?.display_name ?? 'Пользователь',
+    })
+    .select('id')
+    .single();
+  checkError(error);
+  if (!data) throw apiError('Не удалось переслать сообщение.');
+  res.json({ ok: true, messageId: data.id, conversationId: targetConversationId });
 }));
 
 router.post('/conversations/:conversationId/typing', handleRoute(async (req, res) => {
@@ -533,9 +682,19 @@ router.post('/messages', handleRoute(async (req, res) => {
   const conversationId = typeof req.body?.conversationId === 'string' ? req.body.conversationId : '';
   const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
   const imagePath = typeof req.body?.imagePath === 'string' ? req.body.imagePath : '';
+  const replyToMessageId = typeof req.body?.replyToMessageId === 'string' ? req.body.replyToMessageId : null;
   if (!content && !imagePath) throw apiError('Добавьте текст или фото к сообщению.');
   if (content.length > 4000) throw apiError('Сообщение не должно превышать 4000 символов.');
   if (!(await isMember(conversationId, id))) throw apiError('Переписка не найдена.', 404);
+  if (replyToMessageId) {
+    const { data: replyTo, error: replyError } = await supabaseAdmin.from('dm_messages')
+      .select('id')
+      .eq('id', replyToMessageId)
+      .eq('conversation_id', conversationId)
+      .maybeSingle();
+    checkError(replyError);
+    if (!replyTo) throw apiError('Сообщение для ответа не найдено.', 404);
+  }
   let storedContent = content;
   if (imagePath) {
     const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -576,7 +735,12 @@ router.post('/messages', handleRoute(async (req, res) => {
     .eq('user_id', id);
   checkError(typingError);
   const { data, error } = await supabaseAdmin.from('dm_messages')
-    .insert({ conversation_id: conversationId, author_id: id, content: storedContent })
+    .insert({
+      conversation_id: conversationId,
+      author_id: id,
+      content: storedContent,
+      reply_to_message_id: replyToMessageId,
+    })
     .select('id, conversation_id, author_id, content, created_at')
     .single();
   checkError(error);

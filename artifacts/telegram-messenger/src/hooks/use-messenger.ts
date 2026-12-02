@@ -128,6 +128,7 @@ export function useSendMessage(userId: string) {
         const messages = (old as typeof message[] | undefined) ?? [];
         return messages.some((item) => item.id === message.id) ? messages : [...messages, message];
       });
+      void queryClient.invalidateQueries({ queryKey: messengerKeys.messages(message.conversationId) });
       void queryClient.invalidateQueries({ queryKey: messengerKeys.chats(userId) });
     },
   });
