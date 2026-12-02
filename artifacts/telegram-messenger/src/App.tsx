@@ -3,11 +3,11 @@ import { createPortal } from 'react-dom';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { Route, Switch, Router as WouterRouter, Link, useLocation, useParams } from 'wouter';
 import { AuthProvider, useAuth } from '@/lib/auth-context';
-import { messengerKeys, useChats, useChannels, useCreateChannel, useCreatePost, useJoinChannel, useMessages, usePosts, useProfile, useSaveProfile, useSendMessage, useSendStars, useStartConversation, useToggleMessageReaction, useTypingStatus, useUserSearch, useWallet } from '@/hooks/use-messenger';
+import { messengerKeys, useChats, useChannels, useCreateChannel, useCreatePost, useJoinChannel, useMessages, usePosts, useProfile, useSaveProfile, useSendMessage, useSendStars, useSetMessagePinned, useStartConversation, useToggleMessageReaction, useTypingStatus, useUserSearch, useWallet } from '@/hooks/use-messenger';
 import { usePresence } from '@/hooks/use-presence';
 import { useChatReadState } from '@/hooks/use-chat-read-state';
 import { useUserPreferences, type ChatAccent, type ChatNameColor, type ChatWallpaper } from '@/hooks/use-user-preferences';
-import { deleteConversation, deleteMessage, forwardMessage, setMessagePinned, setTypingStatus, uploadMessagePhoto, type Channel, type ChannelPost, type Conversation, type DirectMessage, type Profile } from '@/lib/messenger';
+import { deleteConversation, deleteMessage, forwardMessage, setTypingStatus, uploadMessagePhoto, type Channel, type ChannelPost, type Conversation, type DirectMessage, type Profile } from '@/lib/messenger';
 import { apiBlobRequest, apiRequest } from '@/lib/api';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
@@ -593,6 +593,7 @@ function ChatWorkspace() {
   const [forwardTarget, setForwardTarget] = useState<DirectMessage | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<'chat' | 'message' | null>(null);
   const [deleteMessageTarget, setDeleteMessageTarget] = useState<DirectMessage | null>(null);
+  const [leavingMessageIds, setLeavingMessageIds] = useState<Set<string>>(() => new Set());
   const [username, setUsername] = useState('');
   const [newChat, setNewChat] = useState(false);
   const [startError, setStartError] = useState('');
@@ -608,6 +609,7 @@ function ChatWorkspace() {
   );
   const current = chats.find(c => c.id === id);
   const sendMessage = useSendMessage(user?.id || '');
+  const setMessagePinned = useSetMessagePinned();
   const toggleReaction = useToggleMessageReaction();
   const startConversation = useStartConversation(user?.id || '');
   const [draft, setDraft] = useState('');
@@ -727,6 +729,7 @@ function ChatWorkspace() {
         authorId: user.id,
         content: draft.trim(),
         imagePath,
+        optimisticImageUrl: pendingImage?.preview,
         replyToMessageId: replyTarget?.id,
       });
       setDraft('');
@@ -844,8 +847,11 @@ function ChatWorkspace() {
   async function pinMessage(message: DirectMessage) {
     closeMessageMenu();
     try {
-      await setMessagePinned(message.id, !message.isPinned);
-      await queryClient.invalidateQueries({ queryKey: messengerKeys.messages(message.conversationId) });
+      await setMessagePinned.mutateAsync({
+        messageId: message.id,
+        conversationId: message.conversationId,
+        isPinned: !message.isPinned,
+      });
     } catch (cause) {
       setError(userError(cause, 'Не удалось изменить закрепление сообщения.'));
       setErrorCanRetrySend(false);
@@ -875,16 +881,32 @@ function ChatWorkspace() {
         setErrorCanRetrySend(false);
       }
     } else if (action === 'message' && deleteMessageTarget) {
+      const target = deleteMessageTarget;
+      setLeavingMessageIds(previous => new Set(previous).add(target.id));
       try {
-        await deleteMessage(deleteMessageTarget.id);
-        queryClient.setQueryData<DirectMessage[]>(messengerKeys.messages(deleteMessageTarget.conversationId), old =>
-          old?.filter(message => message.id !== deleteMessageTarget.id),
+        await Promise.all([
+          deleteMessage(target.id),
+          new Promise(resolve => setTimeout(resolve, 220)),
+        ]);
+        queryClient.setQueryData<DirectMessage[]>(messengerKeys.messages(target.conversationId), old =>
+          old?.filter(message => message.id !== target.id),
         );
         await queryClient.invalidateQueries({ queryKey: messengerKeys.chats(user?.id || '') });
       } catch (cause) {
+        setLeavingMessageIds(previous => {
+          const next = new Set(previous);
+          next.delete(target.id);
+          return next;
+        });
+        void queryClient.invalidateQueries({ queryKey: messengerKeys.messages(target.conversationId) });
         setError(userError(cause, 'Не удалось удалить сообщение.'));
         setErrorCanRetrySend(false);
       } finally {
+        setLeavingMessageIds(previous => {
+          const next = new Set(previous);
+          next.delete(target.id);
+          return next;
+        });
         setDeleteMessageTarget(null);
       }
     }
@@ -1043,7 +1065,8 @@ function ChatWorkspace() {
           {messagesQuery.isLoading ? <div className="message-skeleton"><i/><i/><i/></div> : messagesQuery.isError ? <StateBlock title="Не удалось загрузить сообщения" detail="Переписка сохранена. Попробуйте ещё раз." action="Повторить" onAction={() => messagesQuery.refetch()} /> : messages.length === 0 ? <div className="chat-welcome"><span className="welcome-symbol"><MessageCircle size={23}/></span><span className="overline">ЛИЧНАЯ ПЕРЕПИСКА</span><h2>Поздоровайтесь с {current.person.displayName.split(' ')[0]}.</h2><p>Эту переписку видите только вы и собеседник.</p></div> : <div className="message-thread">{messages.map((message: DirectMessage) => {
             const mine = message.authorId === user?.id;
             return <div
-              className={`message-row ${mine ? 'mine' : ''}`}
+              className={`message-row ${mine ? 'mine' : ''} ${message.id.startsWith('temp-') ? 'message-row--entering' : ''} ${leavingMessageIds.has(message.id) ? 'message-row--leaving' : ''}`}
+              aria-busy={message.id.startsWith('temp-') || undefined}
               key={message.id}
               id={`message-${message.id}`}
               data-testid={`message-${message.id}`}
@@ -1153,7 +1176,7 @@ function ChatWorkspace() {
       <button className="primary-button full-button" onClick={() => void beginChat()} disabled={!username.trim() || startConversation.isPending} data-testid="button-start-conversation">{startConversation.isPending ? <LoaderCircle className="spin" size={16}/> : <MessageCircle size={16}/>} Начать переписку</button>
     </section></div>}
     <Dialog open={Boolean(forwardTarget)} onOpenChange={open => { if (!open) setForwardTarget(null); }}>
-      <DialogContent className="message-forward-dialog">
+      <DialogContent className="message-forward-dialog" overlayClassName="message-forward-overlay">
         <DialogTitle>Переслать сообщение</DialogTitle>
         <DialogDescription>{forwardTarget?.content || (forwardTarget?.imageUrl ? 'Фото' : 'Выберите чат получателя.')}</DialogDescription>
         <div className="message-forward-list">
