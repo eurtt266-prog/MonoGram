@@ -3,11 +3,11 @@ import { createPortal } from 'react-dom';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { Route, Switch, Router as WouterRouter, Link, useLocation, useParams } from 'wouter';
 import { AuthProvider, useAuth } from '@/lib/auth-context';
-import { messengerKeys, useChats, useChannels, useCreateChannel, useCreatePost, useJoinChannel, useMessages, usePosts, useProfile, useSaveProfile, useSendMessage, useSendStars, useStartConversation, useTypingStatus, useUserSearch, useWallet } from '@/hooks/use-messenger';
+import { messengerKeys, useChats, useChannels, useCreateChannel, useCreatePost, useJoinChannel, useMessages, usePosts, useProfile, useSaveProfile, useSendMessage, useSendStars, useStartConversation, useToggleMessageReaction, useTypingStatus, useUserSearch, useWallet } from '@/hooks/use-messenger';
 import { usePresence } from '@/hooks/use-presence';
 import { useChatReadState } from '@/hooks/use-chat-read-state';
 import { useUserPreferences, type ChatAccent, type ChatNameColor, type ChatWallpaper } from '@/hooks/use-user-preferences';
-import { deleteConversation, deleteMessage, forwardMessage, setMessagePinned, setTypingStatus, toggleMessageReaction, uploadMessagePhoto, type Channel, type ChannelPost, type Conversation, type DirectMessage, type Profile } from '@/lib/messenger';
+import { deleteConversation, deleteMessage, forwardMessage, setMessagePinned, setTypingStatus, uploadMessagePhoto, type Channel, type ChannelPost, type Conversation, type DirectMessage, type Profile } from '@/lib/messenger';
 import { apiBlobRequest, apiRequest } from '@/lib/api';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
@@ -587,10 +587,8 @@ function ChatWorkspace() {
   const [messageMenuId, setMessageMenuId] = useState<string | null>(null);
   const [messageMenuPosition, setMessageMenuPosition] = useState({ left: 12, top: 12 });
   const [showAllReactions, setShowAllReactions] = useState(false);
-  const messageMenuRef = useDismissOnOutside<HTMLDivElement>(Boolean(messageMenuId), () => {
-    setMessageMenuId(null);
-    setShowAllReactions(false);
-  });
+  const messageMenuRef = useRef<HTMLDivElement>(null);
+  const ignoreNextMessageRowClickRef = useRef(false);
   const [replyTarget, setReplyTarget] = useState<DirectMessage | null>(null);
   const [forwardTarget, setForwardTarget] = useState<DirectMessage | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<'chat' | 'message' | null>(null);
@@ -610,6 +608,7 @@ function ChatWorkspace() {
   );
   const current = chats.find(c => c.id === id);
   const sendMessage = useSendMessage(user?.id || '');
+  const toggleReaction = useToggleMessageReaction();
   const startConversation = useStartConversation(user?.id || '');
   const [draft, setDraft] = useState('');
   const [pendingImage, setPendingImage] = useState<{ file: File; preview: string; uploadedPath?: string } | null>(null);
@@ -766,14 +765,32 @@ function ChatWorkspace() {
   const pinnedMessage = [...messages].reverse().find(message => message.isPinned);
   useEffect(() => {
     if (!messageMenuId) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!(event.target instanceof Node) || messageMenuRef.current?.contains(event.target)) return;
+      ignoreNextMessageRowClickRef.current = event.target instanceof Element
+        && Boolean(event.target.closest('.message-row'));
+      setMessageMenuId(null);
+      setShowAllReactions(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        ignoreNextMessageRowClickRef.current = false;
+        setMessageMenuId(null);
+        setShowAllReactions(false);
+      }
+    };
     const closeOnScroll = () => {
       setMessageMenuId(null);
       setShowAllReactions(false);
     };
     const messageArea = messageAreaRef.current;
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
     messageArea?.addEventListener('scroll', closeOnScroll, { passive: true });
     window.addEventListener('resize', closeOnScroll);
     return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
       messageArea?.removeEventListener('scroll', closeOnScroll);
       window.removeEventListener('resize', closeOnScroll);
     };
@@ -792,20 +809,17 @@ function ChatWorkspace() {
   useLayoutEffect(() => {
     const panel = messageMenuRef.current;
     if (!panel) return;
-    const rect = panel.getBoundingClientRect();
-    const left = Math.max(12, Math.min(rect.left, window.innerWidth - rect.width - 12));
-    const top = Math.max(12, Math.min(rect.top, window.innerHeight - rect.height - 12));
+    const left = Math.max(12, Math.min(messageMenuPosition.left, window.innerWidth - panel.offsetWidth - 12));
+    const top = Math.max(12, Math.min(messageMenuPosition.top, window.innerHeight - panel.offsetHeight - 12));
     if (left !== messageMenuPosition.left || top !== messageMenuPosition.top) {
       setMessageMenuPosition({ left, top });
     }
-  }, [messageMenuId, messageMenuPosition.left, messageMenuPosition.top, showAllReactions]);
+  }, [messageMenuId, showAllReactions]);
   function openMessageMenu(messageId: string, clientX: number, clientY: number) {
     const panelWidth = Math.min(300, window.innerWidth - 24);
-    const estimatedHeight = 270;
     const left = Math.max(12, Math.min(clientX - panelWidth / 2, window.innerWidth - panelWidth - 12));
-    const top = clientY - estimatedHeight >= 12
-      ? clientY - estimatedHeight
-      : Math.min(clientY + 12, window.innerHeight - Math.min(estimatedHeight, window.innerHeight - 24) - 12);
+    const top = Math.max(12, Math.min(clientY - 180, window.innerHeight - 300));
+    ignoreNextMessageRowClickRef.current = false;
     setMessageMenuPosition({ left, top: Math.max(12, top) });
     setMessageMenuId(messageId);
     setShowAllReactions(false);
@@ -817,8 +831,11 @@ function ChatWorkspace() {
   async function reactToMessage(message: DirectMessage, emoji: string) {
     closeMessageMenu();
     try {
-      await toggleMessageReaction(message.id, emoji);
-      await queryClient.invalidateQueries({ queryKey: messengerKeys.messages(message.conversationId) });
+      await toggleReaction.mutateAsync({
+        messageId: message.id,
+        conversationId: message.conversationId,
+        emoji,
+      });
     } catch (cause) {
       setError(userError(cause, 'Не удалось добавить реакцию.'));
       setErrorCanRetrySend(false);
@@ -1030,7 +1047,13 @@ function ChatWorkspace() {
               key={message.id}
               id={`message-${message.id}`}
               data-testid={`message-${message.id}`}
-              onClick={event => { if (event.target === event.currentTarget) openMessageMenu(message.id, event.clientX, event.clientY); }}
+              onClick={event => {
+                if (ignoreNextMessageRowClickRef.current) {
+                  ignoreNextMessageRowClickRef.current = false;
+                  return;
+                }
+                if (event.target === event.currentTarget) openMessageMenu(message.id, event.clientX, event.clientY);
+              }}
               onContextMenu={event => { event.preventDefault(); openMessageMenu(message.id, event.clientX, event.clientY); }}
             >
               <div className="message-bubble">
@@ -1049,9 +1072,11 @@ function ChatWorkspace() {
                     type="button"
                     key={reaction.emoji}
                     className={reaction.reactedByMe ? 'is-reacted' : ''}
+                    disabled={toggleReaction.isPending}
+                    aria-pressed={reaction.reactedByMe}
                     aria-label={`${reaction.emoji}, ${reaction.count} реакций`}
                     onClick={() => void reactToMessage(message, reaction.emoji)}
-                  >{reaction.emoji}<span>{reaction.count}</span></button>)}
+                  >{reaction.emoji}<span key={reaction.count}>{reaction.count}</span></button>)}
                 </div>}
               </div>
             </div>;
@@ -1091,11 +1116,22 @@ function ChatWorkspace() {
         onClick={event => event.stopPropagation()}
       >
         <div className="message-quick-reactions">
-          {QUICK_REACTIONS.map(emoji => <button type="button" key={emoji} aria-label={`Реакция ${emoji}`} onClick={() => void reactToMessage(selectedMenuMessage, emoji)}>{emoji}</button>)}
+          {QUICK_REACTIONS.map(emoji => {
+            const reaction = selectedMenuMessage.reactions?.find(item => item.emoji === emoji);
+            return <button
+              type="button"
+              key={emoji}
+              className={reaction?.reactedByMe ? 'is-reacted' : ''}
+              aria-pressed={reaction?.reactedByMe ?? false}
+              disabled={toggleReaction.isPending}
+              aria-label={`Реакция ${emoji}`}
+              onClick={() => void reactToMessage(selectedMenuMessage, emoji)}
+            >{emoji}</button>;
+          })}
           <button type="button" className="message-reaction-expand" aria-label="Все реакции" aria-expanded={showAllReactions} onClick={() => setShowAllReactions(value => !value)}><ChevronRight size={17}/></button>
         </div>
         {showAllReactions && <div className="message-reaction-picker">
-          {Array.from(new Set(ALL_REACTIONS)).map(emoji => <button type="button" key={emoji} aria-label={`Реакция ${emoji}`} onClick={() => void reactToMessage(selectedMenuMessage, emoji)}>{emoji}</button>)}
+          {Array.from(new Set(ALL_REACTIONS)).map(emoji => <button type="button" key={emoji} disabled={toggleReaction.isPending} aria-label={`Реакция ${emoji}`} onClick={() => void reactToMessage(selectedMenuMessage, emoji)}>{emoji}</button>)}
         </div>}
         <div className="message-action-items">
           <button role="menuitem" onClick={() => {

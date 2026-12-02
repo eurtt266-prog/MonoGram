@@ -15,7 +15,9 @@ import {
   sendMessage,
   sendStarReaction,
   startConversation,
+  toggleMessageReaction,
   type ChannelPost,
+  type DirectMessage,
   type Profile,
 } from '@/lib/messenger';
 
@@ -131,6 +133,53 @@ export function useSendMessage(userId: string) {
       void queryClient.invalidateQueries({ queryKey: messengerKeys.messages(message.conversationId) });
       void queryClient.invalidateQueries({ queryKey: messengerKeys.chats(userId) });
     },
+  });
+}
+
+export function useToggleMessageReaction() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ messageId, conversationId, emoji }: {
+      messageId: string;
+      conversationId: string;
+      emoji: string;
+    }) => toggleMessageReaction(messageId, emoji),
+    onMutate: async ({ messageId, conversationId, emoji }) => {
+      const queryKey = messengerKeys.messages(conversationId);
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      const previousMessages = queryClient.getQueryData<DirectMessage[]>(queryKey);
+      queryClient.setQueryData<DirectMessage[]>(queryKey, old => old?.map(message => {
+        if (message.id !== messageId) return message;
+        const reactions = message.reactions ?? [];
+        const existing = reactions.find(reaction => reaction.emoji === emoji);
+        if (existing?.reactedByMe) {
+          return {
+            ...message,
+            reactions: reactions
+              .map(reaction => reaction.emoji === emoji
+                ? { ...reaction, count: reaction.count - 1, reactedByMe: false }
+                : reaction)
+              .filter(reaction => reaction.count > 0),
+          };
+        }
+        return {
+          ...message,
+          reactions: existing
+            ? reactions.map(reaction => reaction.emoji === emoji
+              ? { ...reaction, count: reaction.count + 1, reactedByMe: true }
+              : reaction)
+            : [...reactions, { emoji, count: 1, reactedByMe: true }],
+        };
+      }));
+      return { queryKey, previousMessages };
+    },
+    onError: (_error, _variables, context) => {
+      if (context?.previousMessages) {
+        queryClient.setQueryData(context.queryKey, context.previousMessages);
+      }
+    },
+    onSettled: (_data, _error, variables) =>
+      queryClient.invalidateQueries({ queryKey: messengerKeys.messages(variables.conversationId) }),
   });
 }
 
