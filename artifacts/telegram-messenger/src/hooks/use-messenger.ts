@@ -14,6 +14,7 @@ import {
   searchUsers,
   sendMessage,
   sendStarReaction,
+  setMessagePinned,
   startConversation,
   toggleMessageReaction,
   type ChannelPost,
@@ -124,15 +125,86 @@ export function useStartConversation(userId: string) {
 export function useSendMessage(userId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: sendMessage,
-    onSuccess: (message) => {
-      queryClient.setQueryData(messengerKeys.messages(message.conversationId), (old: unknown) => {
-        const messages = (old as typeof message[] | undefined) ?? [];
-        return messages.some((item) => item.id === message.id) ? messages : [...messages, message];
+    mutationFn: ({ optimisticImageUrl: _optimisticImageUrl, ...input }: Parameters<typeof sendMessage>[0] & {
+      optimisticImageUrl?: string;
+    }) => sendMessage(input),
+    onMutate: async (input) => {
+      const queryKey = messengerKeys.messages(input.conversationId);
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      const temporaryId = `temp-${crypto.randomUUID()}`;
+      const optimisticMessage: DirectMessage = {
+        id: temporaryId,
+        conversationId: input.conversationId,
+        authorId: input.authorId,
+        authorName: 'Вы',
+        authorUsername: '',
+        content: input.content,
+        imageUrl: input.optimisticImageUrl ?? null,
+        createdAt: new Date().toISOString(),
+        isRead: false,
+        replyTo: input.replyToMessageId
+          ? {
+            id: input.replyToMessageId,
+            authorName: 'Ответ',
+            content: '',
+          }
+          : null,
+      };
+      queryClient.setQueryData<DirectMessage[]>(queryKey, old =>
+        old ? [...old, optimisticMessage] : [optimisticMessage],
+      );
+      return { queryKey, temporaryId };
+    },
+    onError: (_error, _input, context) => {
+      if (!context) return;
+      queryClient.setQueryData<DirectMessage[]>(context.queryKey, old =>
+        old?.filter(message => message.id !== context.temporaryId),
+      );
+    },
+    onSuccess: (message, _input, context) => {
+      queryClient.setQueryData<DirectMessage[]>(messengerKeys.messages(message.conversationId), old => {
+        const messages = old ?? [];
+        return [
+          ...messages.filter(item => item.id !== context?.temporaryId && item.id !== message.id),
+          message,
+        ];
       });
-      void queryClient.invalidateQueries({ queryKey: messengerKeys.messages(message.conversationId) });
+    },
+    onSettled: (_message, _error, input) => {
+      void queryClient.invalidateQueries({ queryKey: messengerKeys.messages(input.conversationId) });
       void queryClient.invalidateQueries({ queryKey: messengerKeys.chats(userId) });
     },
+  });
+}
+
+export function useSetMessagePinned() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ messageId, isPinned }: { messageId: string; conversationId: string; isPinned: boolean }) =>
+      setMessagePinned(messageId, isPinned),
+    onMutate: async ({ messageId, conversationId, isPinned }) => {
+      const queryKey = messengerKeys.messages(conversationId);
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      const previousMessages = queryClient.getQueryData<DirectMessage[]>(queryKey);
+      const previousPinnedStates = previousMessages?.map(({ id, isPinned }) => ({ id, isPinned }));
+      queryClient.setQueryData<DirectMessage[]>(queryKey, old => old?.map(message => ({
+        ...message,
+        isPinned: message.id === messageId ? isPinned : isPinned ? false : message.isPinned,
+      })));
+      return { queryKey, previousPinnedStates };
+    },
+    onError: (_error, _variables, context) => {
+      if (context?.previousPinnedStates) {
+        const previousPinnedStates = new Map(context.previousPinnedStates.map(({ id, isPinned }) => [id, isPinned]));
+        queryClient.setQueryData<DirectMessage[]>(context.queryKey, old => old?.map(message =>
+          previousPinnedStates.has(message.id)
+            ? { ...message, isPinned: previousPinnedStates.get(message.id) }
+            : message,
+        ));
+      }
+    },
+    onSettled: (_data, _error, variables) =>
+      queryClient.invalidateQueries({ queryKey: messengerKeys.messages(variables.conversationId) }),
   });
 }
 
