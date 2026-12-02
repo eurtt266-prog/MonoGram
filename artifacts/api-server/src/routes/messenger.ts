@@ -385,20 +385,23 @@ router.get('/messages', handleRoute(async (req, res) => {
   const id = userId(req);
   const conversationId = String(req.query.conversationId || '');
   if (!conversationId || !(await isMember(conversationId, id))) throw apiError('Переписка не найдена.', 404);
-  const { data: rows, error } = await supabaseAdmin.from('dm_messages')
-    .select('id, conversation_id, author_id, content, created_at')
-    .eq('conversation_id', conversationId)
-    .order('created_at', { ascending: true })
-    .limit(500);
-  checkError(error);
+  const [messagesResult, peerResult] = await Promise.all([
+    supabaseAdmin.from('dm_messages')
+      .select('id, conversation_id, author_id, content, created_at')
+      .eq('conversation_id', conversationId)
+      .order('created_at', { ascending: true })
+      .limit(500),
+    supabaseAdmin.from('dm_members')
+      .select('last_read_at')
+      .eq('conversation_id', conversationId)
+      .neq('user_id', id)
+      .maybeSingle(),
+  ]);
+  checkError(messagesResult.error);
+  checkError(peerResult.error);
+  const rows = messagesResult.data;
   const messages = rows ?? [];
-  const { data: peerMembership, error: peerError } = await supabaseAdmin.from('dm_members')
-    .select('last_read_at')
-    .eq('conversation_id', conversationId)
-    .neq('user_id', id)
-    .maybeSingle();
-  checkError(peerError);
-  const peerLastReadAt = peerMembership?.last_read_at;
+  const peerLastReadAt = peerResult.data?.last_read_at;
   const authorIds = [...new Set(messages.map(row => row.author_id))];
   const { data: profiles, error: profilesError } = authorIds.length
     ? await supabaseAdmin.from('profiles').select(profileFields).in('id', authorIds)
@@ -427,6 +430,43 @@ router.get('/messages', handleRoute(async (req, res) => {
         : null,
     };
   }));
+}));
+
+router.post('/conversations/:conversationId/typing', handleRoute(async (req, res) => {
+  const id = userId(req);
+  const conversationId = String(req.params.conversationId || '');
+  const isTyping = req.body?.isTyping;
+  if (typeof isTyping !== 'boolean') throw apiError('Некорректный статус набора текста.');
+  if (!conversationId || !(await isMember(conversationId, id))) throw apiError('Переписка не найдена.', 404);
+
+  const result = isTyping
+    ? await supabaseAdmin.from('dm_typing_indicators').upsert({
+      conversation_id: conversationId,
+      user_id: id,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'conversation_id,user_id' })
+    : await supabaseAdmin.from('dm_typing_indicators')
+      .delete()
+      .eq('conversation_id', conversationId)
+      .eq('user_id', id);
+  checkError(result.error);
+  res.json({ ok: true });
+}));
+
+router.get('/conversations/:conversationId/typing', handleRoute(async (req, res) => {
+  const id = userId(req);
+  const conversationId = String(req.params.conversationId || '');
+  if (!conversationId || !(await isMember(conversationId, id))) throw apiError('Переписка не найдена.', 404);
+  const threshold = new Date(Date.now() - 4_000).toISOString();
+  const { data, error } = await supabaseAdmin.from('dm_typing_indicators')
+    .select('user_id')
+    .eq('conversation_id', conversationId)
+    .neq('user_id', id)
+    .gt('updated_at', threshold)
+    .limit(1)
+    .maybeSingle();
+  checkError(error);
+  res.json({ isTyping: Boolean(data) });
 }));
 
 router.post('/conversations/:conversationId/read', handleRoute(async (req, res) => {
@@ -530,6 +570,11 @@ router.post('/messages', handleRoute(async (req, res) => {
     storedContent = `${imageMessagePrefix}${JSON.stringify({ path: imagePath, caption: content })}`;
     if (storedContent.length > 4000) throw apiError('Подпись к фото слишком длинная.', 400);
   }
+  const { error: typingError } = await supabaseAdmin.from('dm_typing_indicators')
+    .delete()
+    .eq('conversation_id', conversationId)
+    .eq('user_id', id);
+  checkError(typingError);
   const { data, error } = await supabaseAdmin.from('dm_messages')
     .insert({ conversation_id: conversationId, author_id: id, content: storedContent })
     .select('id, conversation_id, author_id, content, created_at')

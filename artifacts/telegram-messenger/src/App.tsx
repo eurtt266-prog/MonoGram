@@ -2,11 +2,11 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef,
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Route, Switch, Router as WouterRouter, Link, useLocation, useParams } from 'wouter';
 import { AuthProvider, useAuth } from '@/lib/auth-context';
-import { messengerKeys, useChats, useChannels, useCreateChannel, useCreatePost, useJoinChannel, useMessages, usePosts, useProfile, useSaveProfile, useSendMessage, useSendStars, useStartConversation, useUserSearch, useWallet } from '@/hooks/use-messenger';
+import { messengerKeys, useChats, useChannels, useCreateChannel, useCreatePost, useJoinChannel, useMessages, usePosts, useProfile, useSaveProfile, useSendMessage, useSendStars, useStartConversation, useTypingStatus, useUserSearch, useWallet } from '@/hooks/use-messenger';
 import { usePresence } from '@/hooks/use-presence';
 import { useChatReadState } from '@/hooks/use-chat-read-state';
 import { useUserPreferences, type ChatAccent, type ChatNameColor, type ChatWallpaper } from '@/hooks/use-user-preferences';
-import { uploadMessagePhoto, type Channel, type ChannelPost, type Conversation, type DirectMessage, type Profile } from '@/lib/messenger';
+import { setTypingStatus, uploadMessagePhoto, type Channel, type ChannelPost, type Conversation, type DirectMessage, type Profile } from '@/lib/messenger';
 import { apiBlobRequest, apiRequest } from '@/lib/api';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
@@ -124,7 +124,7 @@ async function loadAvatarSource(file: File): Promise<{ source: CanvasImageSource
 const isUserOnline = (lastSeen: Profile['lastSeen']) => {
   if (!lastSeen) return false;
   const difference = Date.now() - new Date(lastSeen).getTime();
-  return Number.isFinite(difference) && difference >= 0 && difference < 60_000;
+  return Number.isFinite(difference) && difference >= 0 && difference < 20_000;
 };
 const userPresenceLabel = (lastSeen: Profile['lastSeen']) => {
   if (!lastSeen) return 'был(а) недавно';
@@ -188,6 +188,12 @@ const transactionLabel = (reason: string) => ({
   admin_grant: 'Начисление от администратора',
 }[reason] || 'Операция со звёздами');
 const UnreadChatsCountContext = createContext<(count: number) => void>(() => {});
+const ConversationsContext = createContext<{
+  items: Conversation[];
+  isLoading: boolean;
+  isError: boolean;
+  refetch: () => void;
+}>({ items: [], isLoading: true, isError: false, refetch: () => {} });
 
 function userError(error: unknown, fallback: string, authMode?: 'request-code') {
   const details = typeof error === 'object' && error !== null
@@ -534,6 +540,12 @@ function AppShell({ children }: { children: React.ReactNode }) {
     }
   }, [chatsQuery.data, path, preferences.desktopNotifications, preferences.showNotificationText, setPath, user?.id]);
   return <UnreadChatsCountContext.Provider value={setUnreadChatsCount}>
+    <ConversationsContext.Provider value={{
+      items: chatsQuery.data || [],
+      isLoading: chatsQuery.isLoading,
+      isError: chatsQuery.isError,
+      refetch: () => { void chatsQuery.refetch(); },
+    }}>
     <div className={`workspace ${inConversation ? 'workspace--chat-open' : ''}`} style={{
       '--chat-message-size': `${preferences.chatMessageSize}px`,
       '--chat-wallpaper': chatWallpaperBackgrounds[preferences.chatWallpaper],
@@ -543,6 +555,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
       <div className="workspace-main">{children}</div>
       <Navigation profile={profile} hidden={inConversation || path === '/profile/edit' || path === '/profile/username' || path === '/gifts'} unreadChatsCount={unreadChatsCount} showUnreadBadge={preferences.showUnreadBadge} />
     </div>
+    </ConversationsContext.Provider>
   </UnreadChatsCountContext.Provider>;
 }
 
@@ -558,12 +571,16 @@ function ChatWorkspace() {
   const [newChat, setNewChat] = useState(false);
   const [startError, setStartError] = useState('');
   const id = path.startsWith('/chat/') ? decodeURIComponent(path.slice(6)) : '';
-  const chatsQuery = useChats(user?.id || '');
   const messagesQuery = useMessages(id, user?.id || '');
+  const typingQuery = useTypingStatus(id, user?.id || '');
   const profileQuery = useProfile(user?.id || '');
   const { preferences } = useUserPreferences(user?.id || '');
   usePresence(user?.id, preferences.showOnlineStatus);
-  const chats = chatsQuery.data || [];
+  const chatsState = useContext(ConversationsContext);
+  const chats = chatsState.items;
+  const peerIsTyping = Boolean(
+    typingQuery.data?.isTyping && Date.now() - typingQuery.dataUpdatedAt < 3_500,
+  );
   const current = chats.find(c => c.id === id);
   const sendMessage = useSendMessage(user?.id || '');
   const startConversation = useStartConversation(user?.id || '');
@@ -575,6 +592,10 @@ function ChatWorkspace() {
   const { markRead, unreadCountFor } = useChatReadState(user?.id || '');
   const messageAreaRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const typingIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typingActiveRef = useRef(false);
+  const typingLastSentAtRef = useRef(0);
+  const typingRequestsRef = useRef<Promise<void>>(Promise.resolve());
   const searchUsers = useUserSearch(username.replace(/^@/, ''), user?.id || '');
   const normalizedChatSearch = search.trim().toLocaleLowerCase('ru').replace(/^@+/, '');
   const chatSearchReady = canSearchUsers(normalizedChatSearch);
@@ -590,6 +611,51 @@ function ChatWorkspace() {
   )), [chats, normalizedChatSearch]);
   const unreadChatsCount = chats.filter(chat => unreadCountFor(chat) > 0).length;
   useEffect(() => { setDraft(''); setError(''); setPendingImage(null); }, [id]);
+  function queueTypingStatus(conversationId: string, isTyping: boolean) {
+    const request = typingRequestsRef.current
+      .catch(() => undefined)
+      .then(() => setTypingStatus(conversationId, isTyping));
+    typingRequestsRef.current = request.catch(cause => {
+      console.warn('Не удалось обновить статус набора текста.', cause);
+    });
+  }
+  function stopTyping(conversationId = id, typingUserId = user?.id) {
+    if (typingIdleTimerRef.current) clearTimeout(typingIdleTimerRef.current);
+    typingIdleTimerRef.current = null;
+    if (!typingActiveRef.current) return;
+    typingActiveRef.current = false;
+    typingLastSentAtRef.current = 0;
+    if (conversationId && typingUserId) queueTypingStatus(conversationId, false);
+  }
+  function updateDraft(value: string) {
+    setDraft(value);
+    if (!value.trim() || !id || !user?.id) {
+      stopTyping();
+      return;
+    }
+
+    const now = Date.now();
+    if (!typingActiveRef.current || now - typingLastSentAtRef.current >= 1_200) {
+      typingActiveRef.current = true;
+      typingLastSentAtRef.current = now;
+      queueTypingStatus(id, true);
+    }
+    if (typingIdleTimerRef.current) clearTimeout(typingIdleTimerRef.current);
+    typingIdleTimerRef.current = setTimeout(() => stopTyping(), 1_800);
+  }
+  useEffect(() => {
+    const conversationId = id;
+    const typingUserId = user?.id;
+    return () => {
+      if (typingIdleTimerRef.current) clearTimeout(typingIdleTimerRef.current);
+      typingIdleTimerRef.current = null;
+      if (typingActiveRef.current && conversationId && typingUserId) {
+        typingActiveRef.current = false;
+        typingLastSentAtRef.current = 0;
+        queueTypingStatus(conversationId, false);
+      }
+    };
+  }, [id, user?.id]);
   useEffect(() => {
     const preview = pendingImage?.preview;
     return () => { if (preview) URL.revokeObjectURL(preview); };
@@ -606,6 +672,7 @@ function ChatWorkspace() {
   async function send(e?: FormEvent) {
     e?.preventDefault();
     if (!user || !id || (!draft.trim() && !pendingImage) || sendMessage.isPending || uploadingImage) return;
+    stopTyping();
     setError('');
     try {
       let imagePath: string | undefined;
@@ -699,7 +766,7 @@ function ChatWorkspace() {
         </div>
       </div>
       <div className="conversation-list">
-        {chatsQuery.isLoading ? <div className="list-skeleton">{[1,2,3,4].map(i => <div className="skeleton-chat" key={i}><i/><span/><b/></div>)}</div> : chatsQuery.isError ? <StateBlock title="Не удалось загрузить сообщения" detail="Проверьте подключение и попробуйте снова." action="Повторить" onAction={() => chatsQuery.refetch()} /> : <>
+        {chatsState.isLoading ? <div className="list-skeleton">{[1,2,3,4].map(i => <div className="skeleton-chat" key={i}><i/><span/><b/></div>)}</div> : chatsState.isError ? <StateBlock title="Не удалось загрузить сообщения" detail="Проверьте подключение и попробуйте снова." action="Повторить" onAction={chatsState.refetch} /> : <>
           {startError && !newChat && <StateBlock title="Не удалось начать переписку" detail={startError} />}
           {filtered.map((chat: Conversation) => {
             const unreadCount = unreadCountFor(chat);
@@ -765,7 +832,7 @@ function ChatWorkspace() {
     </aside>
     <section className="chat-stage">
       {current ? <>
-         <header className="chat-topbar glass-surface" ref={conversationDetailsRef}><button className="mobile-back" onClick={() => setPath('/')} aria-label="Назад к перепискам" data-testid="button-back-chats"><ArrowLeft size={19}/></button><Avatar profile={current.person} size="sm"/><div className="chat-top-person"><b>{current.person.displayName}</b><span className={isUserOnline(current.person.lastSeen) ? 'presence-online' : ''}>{userPresenceLabel(current.person.lastSeen)}</span></div><button className="quiet-icon" onClick={() => setShowConversationDetails(value => !value)} aria-label="Информация о собеседнике" aria-expanded={showConversationDetails} data-testid="button-conversation-options"><MoreHorizontal size={20}/></button>{showConversationDetails && <div className="conversation-details"><b>{current.person.displayName}</b><span>{profileIdentifier(current.person)}</span>{current.person.bio && <p>{current.person.bio}</p>}<small><Shield size={13}/> Личная переписка</small></div>}</header>
+         <header className="chat-topbar glass-surface" ref={conversationDetailsRef}><button className="mobile-back" onClick={() => setPath('/')} aria-label="Назад к перепискам" data-testid="button-back-chats"><ArrowLeft size={19}/></button><Avatar profile={current.person} size="sm"/><div className="chat-top-person"><b>{current.person.displayName}</b><span className={peerIsTyping ? 'chat-typing-status' : isUserOnline(current.person.lastSeen) ? 'presence-online' : ''}>{peerIsTyping ? 'печатает…' : userPresenceLabel(current.person.lastSeen)}</span></div><button className="quiet-icon" onClick={() => setShowConversationDetails(value => !value)} aria-label="Информация о собеседнике" aria-expanded={showConversationDetails} data-testid="button-conversation-options"><MoreHorizontal size={20}/></button>{showConversationDetails && <div className="conversation-details"><b>{current.person.displayName}</b><span>{profileIdentifier(current.person)}</span>{current.person.bio && <p>{current.person.bio}</p>}<small><Shield size={13}/> Личная переписка</small></div>}</header>
          <div className="message-area" ref={messageAreaRef}>
           {messagesQuery.isLoading ? <div className="message-skeleton"><i/><i/><i/></div> : messagesQuery.isError ? <StateBlock title="Не удалось загрузить сообщения" detail="Переписка сохранена. Попробуйте ещё раз." action="Повторить" onAction={() => messagesQuery.refetch()} /> : messages.length === 0 ? <div className="chat-welcome"><span className="welcome-symbol"><MessageCircle size={23}/></span><span className="overline">ЛИЧНАЯ ПЕРЕПИСКА</span><h2>Поздоровайтесь с {current.person.displayName.split(' ')[0]}.</h2><p>Эту переписку видите только вы и собеседник.</p></div> : <div className="message-thread">{messages.map((message: DirectMessage) => {
             const mine = message.authorId === user?.id;
@@ -777,7 +844,7 @@ function ChatWorkspace() {
            <div className="composer-main">
              <input ref={imageInputRef} className="composer-file-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={selectImage} aria-label="Выбрать фото"/>
              <button className="composer-attach" type="button" aria-label="Прикрепить фото" title="Прикрепить фото" onClick={() => imageInputRef.current?.click()} disabled={sendMessage.isPending || uploadingImage} data-testid="button-attach-photo"><ImagePlus size={21}/></button>
-              <textarea aria-label="Текст сообщения" value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (preferences.sendMessageOnEnter && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }} placeholder={pendingImage ? 'Подпись к фото…' : 'Напишите сообщение…'} maxLength={4000} rows={1} data-testid="input-message" />
+              <textarea aria-label="Текст сообщения" value={draft} onChange={e => updateDraft(e.currentTarget.value)} onBlur={() => stopTyping()} onKeyDown={e => { if (preferences.sendMessageOnEnter && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }} placeholder={pendingImage ? 'Подпись к фото…' : 'Напишите сообщение…'} maxLength={4000} rows={1} data-testid="input-message" />
               <span className="composer-count">{draft.length ? `${draft.length}/4000` : preferences.sendMessageOnEnter ? 'Ввод — отправить' : 'Ввод — новая строка'}</span>
              <button className="send-circle" type="submit" disabled={(!draft.trim() && !pendingImage) || sendMessage.isPending || uploadingImage} aria-label="Отправить сообщение" data-testid="button-send-message">{sendMessage.isPending || uploadingImage ? <LoaderCircle className="spin" size={17}/> : <Send size={17}/>}</button>
            </div>

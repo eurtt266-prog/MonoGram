@@ -7,6 +7,7 @@ import {
   getConversations,
   getMessages,
   getProfile,
+  getTypingStatus,
   getWallet,
   joinChannel,
   saveProfile,
@@ -49,7 +50,7 @@ export function useChats(userId: string) {
     queryKey: messengerKeys.chats(userId),
     queryFn: () => getConversations(userId),
     enabled: Boolean(userId),
-    refetchInterval: 5_000,
+    refetchInterval: 2_500,
   });
 }
 
@@ -58,7 +59,18 @@ export function useMessages(conversationId: string, userId: string) {
     queryKey: messengerKeys.messages(conversationId),
     queryFn: () => getMessages(conversationId),
     enabled: Boolean(conversationId && userId),
-    refetchInterval: 4_000,
+    refetchInterval: 3_000,
+  });
+}
+
+export function useTypingStatus(conversationId: string, userId: string) {
+  return useQuery({
+    queryKey: ['typing-status', conversationId, userId],
+    queryFn: () => getTypingStatus(conversationId),
+    enabled: Boolean(conversationId && userId),
+    refetchInterval: 1_000,
+    refetchIntervalInBackground: false,
+    staleTime: 0,
   });
 }
 
