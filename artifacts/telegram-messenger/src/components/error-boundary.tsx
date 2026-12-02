@@ -37,19 +37,19 @@ function toError(value: unknown): Error {
 
 function DefaultFallback({ error, resetError }: ErrorFallbackProps) {
   return (
-    <div className="min-h-screen w-full flex items-center justify-center bg-gray-50 p-6">
-      <div className="max-w-lg w-full text-center">
-        <h1 className="text-xl font-semibold text-gray-900">
+    <div className="app-error-fallback">
+      <div className="app-error-fallback__content">
+        <h1>
           Что-то пошло не так
         </h1>
-        <p className="mt-2 text-sm text-gray-600">
+        <p>
           В этой части приложения произошла ошибка. Остальные разделы продолжают
           работать.
         </p>
         <button
           type="button"
           onClick={resetError}
-          className="mt-4 rounded bg-gray-900 px-4 py-2 text-sm text-white hover:bg-gray-700"
+          className="app-error-fallback__retry"
         >
           Попробовать снова
         </button>
