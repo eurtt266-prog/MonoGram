@@ -19,6 +19,10 @@ export type DirectMessage = {
   content: string;
   imageUrl?: string | null;
   createdAt: string;
+  replyTo?: { id: string; authorName: string; content: string } | null;
+  forwardedFrom?: string | null;
+  isPinned?: boolean;
+  reactions?: { emoji: string; count: number; reactedByMe: boolean }[];
   isRead?: boolean;
   readAt?: string | null;
 };
@@ -123,6 +127,7 @@ export function sendMessage(input: {
   authorId: string;
   content: string;
   imagePath?: string;
+  replyToMessageId?: string;
 }): Promise<DirectMessage> {
   return apiRequest('/api/messenger/messages', {
     method: 'POST',
@@ -130,7 +135,41 @@ export function sendMessage(input: {
       conversationId: input.conversationId,
       content: input.content,
       imagePath: input.imagePath,
+      replyToMessageId: input.replyToMessageId,
     }),
+  });
+}
+
+export function deleteConversation(conversationId: string): Promise<{ ok: boolean }> {
+  return apiRequest(`/api/messenger/conversations/${encodeURIComponent(conversationId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function deleteMessage(messageId: string): Promise<{ ok: boolean; conversationId: string }> {
+  return apiRequest(`/api/messenger/messages/${encodeURIComponent(messageId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function setMessagePinned(messageId: string, isPinned: boolean): Promise<{ ok: boolean }> {
+  return apiRequest(`/api/messenger/messages/${encodeURIComponent(messageId)}/pin`, {
+    method: 'PATCH',
+    body: json({ isPinned }),
+  });
+}
+
+export function toggleMessageReaction(messageId: string, emoji: string): Promise<{ ok: boolean; reacted: boolean }> {
+  return apiRequest(`/api/messenger/messages/${encodeURIComponent(messageId)}/reactions`, {
+    method: 'POST',
+    body: json({ emoji }),
+  });
+}
+
+export function forwardMessage(messageId: string, conversationId: string): Promise<{ ok: boolean; conversationId: string }> {
+  return apiRequest(`/api/messenger/messages/${encodeURIComponent(messageId)}/forward`, {
+    method: 'POST',
+    body: json({ conversationId }),
   });
 }
 
