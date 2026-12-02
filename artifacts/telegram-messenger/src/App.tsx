@@ -507,6 +507,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
   const profileQuery = useProfile(user?.id || '');
   const chatsQuery = useChats(user?.id || '');
   const { preferences } = useUserPreferences(user?.id || '');
+  usePresence(user?.id, preferences.showOnlineStatus);
   const lastMessagesRef = useRef<{ userId: string; ids: Map<string, string> } | null>(null);
   const profile = profileQuery.data;
   const inConversation = path.startsWith('/chat/');
@@ -575,7 +576,6 @@ function ChatWorkspace() {
   const typingQuery = useTypingStatus(id, user?.id || '');
   const profileQuery = useProfile(user?.id || '');
   const { preferences } = useUserPreferences(user?.id || '');
-  usePresence(user?.id, preferences.showOnlineStatus);
   const chatsState = useContext(ConversationsContext);
   const chats = chatsState.items;
   const peerIsTyping = Boolean(
