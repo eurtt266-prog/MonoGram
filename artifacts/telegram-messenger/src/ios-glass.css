@@ -458,17 +458,21 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .message-bubble p { margin: 0; font-size: 16px; line-height: 1.38; color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .message-bubble time { margin-top: 2px; display: flex; justify-content: flex-end; align-items: center; gap: 3px; font-size: 11px; color: var(--text-3); }
 .message-row.mine .message-bubble time { color: rgba(255, 255, 255, .78); }
-.message-pinned-label, .message-forwarded-label { display: flex; align-items: center; gap: 4px; margin-bottom: 5px; font-size: 11px; font-weight: 650; color: var(--blue); }
-.message-row.mine .message-pinned-label, .message-row.mine .message-forwarded-label { color: rgba(255, 255, 255, .82); }
-.message-reply-preview { display: grid; gap: 2px; max-width: 100%; margin: 0 0 6px; padding: 5px 8px; border-left: 2px solid var(--blue); border-radius: 0 8px 8px 0; background: var(--hover); }
+.message-forwarded-label { display: flex; align-items: center; gap: 4px; margin-bottom: 5px; font-size: 11px; font-weight: 650; color: var(--blue); }
+.message-row.mine .message-forwarded-label { color: rgba(255, 255, 255, .82); }
+.message-pinned-bar { position: relative; z-index: 4; flex: 0 0 auto; display: flex; align-items: center; gap: 10px; min-height: 48px; margin: 0 12px; padding: 6px 12px; border: 1px solid var(--glass-border); border-radius: 16px; background: var(--glass); color: var(--blue); text-align: left; -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: var(--glass-edge), 0 6px 18px rgba(30, 48, 80, .1); }
+.message-pinned-bar > span { min-width: 0; flex: 1; display: grid; gap: 2px; }
+.message-pinned-bar b { font-size: 12px; }
+.message-pinned-bar small { overflow: hidden; color: var(--text-2); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.message-reply-preview { display: grid; gap: 2px; max-width: 100%; margin: 0 0 6px; padding: 5px 8px; border: 0; border-left: 2px solid var(--blue); border-radius: 0 8px 8px 0; background: var(--hover); color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .message-reply-preview b, .message-reply-preview span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .message-reply-preview b { color: var(--blue); }
 .message-reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
 .message-reactions button { min-width: 38px; min-height: 25px; padding: 2px 6px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: 1px solid var(--glass-border); border-radius: 14px; background: var(--glass); color: var(--text); font-size: 14px; }
 .message-reactions button span { font-size: 11px; color: var(--text-2); }
 .message-reactions button.is-reacted { border-color: var(--blue); background: var(--tint); }
-.message-action-panel { position: absolute; z-index: 20; left: 0; bottom: calc(100% - 1px); width: min(320px, 88vw); max-height: min(70vh, 500px); overflow: visible; border: 1px solid var(--glass-border); border-radius: 20px; background: var(--glass-strong); color: var(--text); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: var(--glass-edge), 0 14px 40px rgba(20, 35, 60, .24); }
-.message-action-panel--mine { left: auto; right: 0; }
+.message-action-panel { position: fixed; z-index: 1000; width: min(320px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--glass-border); border-radius: 20px; background: var(--glass); color: var(--text); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: var(--glass-edge), 0 14px 40px rgba(20, 35, 60, .24); animation: message-menu-in .14s ease-out; }
+@keyframes message-menu-in { from { opacity: 0; transform: translateY(5px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
 .message-quick-reactions { display: flex; align-items: center; justify-content: space-around; gap: 2px; padding: 8px; border-bottom: 1px solid var(--sep); }
 .message-quick-reactions button, .message-reaction-picker button { width: 34px; height: 34px; flex: 0 0 34px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text); font-size: 21px; }
 .message-quick-reactions button:hover, .message-reaction-picker button:hover { background: var(--hover); }
@@ -490,7 +494,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .message-forward-chat > span:not(.avatar) { flex: 1; display: grid; gap: 3px; }
 .message-forward-chat b { font-size: 14px; }
 .message-forward-chat small { color: var(--text-2); font-size: 12px; }
-.message-delete-confirm { background: var(--glass-strong); color: var(--text); border-color: var(--glass-border); border-radius: 24px; -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
+.message-delete-overlay { background: rgba(18, 30, 48, .2) !important; -webkit-backdrop-filter: blur(12px) saturate(1.2); backdrop-filter: blur(12px) saturate(1.2); }
+.message-delete-confirm { background: var(--glass) !important; color: var(--text); border-color: var(--glass-border); border-radius: 24px; -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: var(--glass-edge), 0 18px 56px rgba(20, 35, 60, .25); }
 .message-delete-confirm-action { background: var(--red); color: #fff; }
 .composer--with-reply { flex-direction: column; align-items: stretch; }
 .composer-reply-preview { min-width: 0; display: flex; align-items: center; gap: 10px; padding: 7px 8px 2px 10px; border-left: 2px solid var(--blue); }

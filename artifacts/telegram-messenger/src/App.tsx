@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { Route, Switch, Router as WouterRouter, Link, useLocation, useParams } from 'wouter';
 import { AuthProvider, useAuth } from '@/lib/auth-context';
@@ -585,6 +586,7 @@ function ChatWorkspace() {
   const chatMenuRef = useDismissOnOutside<HTMLDivElement>(showChatMenu, () => setShowChatMenu(false));
   const conversationDetailsRef = useDismissOnOutside<HTMLElement>(showConversationDetails, () => setShowConversationDetails(false));
   const [messageMenuId, setMessageMenuId] = useState<string | null>(null);
+  const [messageMenuPosition, setMessageMenuPosition] = useState({ left: 12, top: 12 });
   const [showAllReactions, setShowAllReactions] = useState(false);
   const messageMenuRef = useDismissOnOutside<HTMLDivElement>(Boolean(messageMenuId), () => {
     setMessageMenuId(null);
@@ -619,6 +621,7 @@ function ChatWorkspace() {
   const { markRead, unreadCountFor } = useChatReadState(user?.id || '');
   const messageAreaRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const composerInputRef = useRef<HTMLTextAreaElement>(null);
   const typingIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typingActiveRef = useRef(false);
   const typingLastSentAtRef = useRef(0);
@@ -760,7 +763,40 @@ function ChatWorkspace() {
     catch (e) { setStartError(userError(e, 'Не удалось начать переписку.')); }
   }
   const messages = messagesQuery.data || [];
-  function openMessageMenu(messageId: string) {
+  const selectedMenuMessage = messages.find(message => message.id === messageMenuId);
+  const pinnedMessage = [...messages].reverse().find(message => message.isPinned);
+  useEffect(() => {
+    if (!messageMenuId) return;
+    const closeOnScroll = () => {
+      setMessageMenuId(null);
+      setShowAllReactions(false);
+    };
+    const messageArea = messageAreaRef.current;
+    messageArea?.addEventListener('scroll', closeOnScroll, { passive: true });
+    window.addEventListener('resize', closeOnScroll);
+    return () => {
+      messageArea?.removeEventListener('scroll', closeOnScroll);
+      window.removeEventListener('resize', closeOnScroll);
+    };
+  }, [messageMenuId]);
+  useLayoutEffect(() => {
+    const panel = messageMenuRef.current;
+    if (!panel) return;
+    const rect = panel.getBoundingClientRect();
+    const left = Math.max(12, Math.min(rect.left, window.innerWidth - rect.width - 12));
+    const top = Math.max(12, Math.min(rect.top, window.innerHeight - rect.height - 12));
+    if (left !== messageMenuPosition.left || top !== messageMenuPosition.top) {
+      setMessageMenuPosition({ left, top });
+    }
+  }, [messageMenuId, messageMenuPosition.left, messageMenuPosition.top, showAllReactions]);
+  function openMessageMenu(messageId: string, clientX: number, clientY: number) {
+    const panelWidth = Math.min(320, window.innerWidth - 24);
+    const estimatedHeight = 290;
+    const left = Math.max(12, Math.min(clientX - panelWidth / 2, window.innerWidth - panelWidth - 12));
+    const top = clientY - estimatedHeight >= 12
+      ? clientY - estimatedHeight
+      : Math.min(clientY + 12, window.innerHeight - Math.min(estimatedHeight, window.innerHeight - 24) - 12);
+    setMessageMenuPosition({ left, top: Math.max(12, top) });
     setMessageMenuId(messageId);
     setShowAllReactions(false);
   }
@@ -791,6 +827,8 @@ function ChatWorkspace() {
   async function copyMessage(message: DirectMessage) {
     closeMessageMenu();
     try {
+      if (!message.content.trim()) throw new Error('В сообщении нет текста для копирования.');
+      if (!navigator.clipboard?.writeText) throw new Error('Копирование недоступно в этом браузере.');
       await navigator.clipboard.writeText(message.content);
     } catch (cause) {
       setError(userError(cause, 'Не удалось скопировать сообщение.'));
@@ -965,20 +1003,34 @@ function ChatWorkspace() {
             </button>
           </div>}
          </header>
+         {pinnedMessage && <button
+           type="button"
+           className="message-pinned-bar"
+           onClick={() => document.getElementById(`message-${pinnedMessage.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+           aria-label="Перейти к закреплённому сообщению"
+         >
+           <Pin size={16}/>
+           <span><b>Закреплённое сообщение</b><small>{pinnedMessage.content || (pinnedMessage.imageUrl ? 'Фото' : 'Сообщение')}</small></span>
+         </button>}
          <div className="message-area" ref={messageAreaRef}>
           {messagesQuery.isLoading ? <div className="message-skeleton"><i/><i/><i/></div> : messagesQuery.isError ? <StateBlock title="Не удалось загрузить сообщения" detail="Переписка сохранена. Попробуйте ещё раз." action="Повторить" onAction={() => messagesQuery.refetch()} /> : messages.length === 0 ? <div className="chat-welcome"><span className="welcome-symbol"><MessageCircle size={23}/></span><span className="overline">ЛИЧНАЯ ПЕРЕПИСКА</span><h2>Поздоровайтесь с {current.person.displayName.split(' ')[0]}.</h2><p>Эту переписку видите только вы и собеседник.</p></div> : <div className="message-thread">{messages.map((message: DirectMessage) => {
             const mine = message.authorId === user?.id;
             return <div
               className={`message-row ${mine ? 'mine' : ''}`}
               key={message.id}
+              id={`message-${message.id}`}
               data-testid={`message-${message.id}`}
-              onClick={event => { if (event.target === event.currentTarget) openMessageMenu(message.id); }}
-              onContextMenu={event => { event.preventDefault(); openMessageMenu(message.id); }}
+              onClick={event => { if (event.target === event.currentTarget) openMessageMenu(message.id, event.clientX, event.clientY); }}
+              onContextMenu={event => { event.preventDefault(); openMessageMenu(message.id, event.clientX, event.clientY); }}
             >
               <div className="message-bubble">
-                {message.isPinned && <span className="message-pinned-label"><Pin size={12}/> Закреплено</span>}
                 {message.forwardedFrom && <span className="message-forwarded-label">Переслано от {message.forwardedFrom}</span>}
-                {message.replyTo && <div className="message-reply-preview"><b>{message.replyTo.authorName}</b><span>{message.replyTo.content || 'Сообщение'}</span></div>}
+                {message.replyTo && <button
+                  type="button"
+                  className="message-reply-preview"
+                  onClick={() => document.getElementById(`message-${message.replyTo?.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                  aria-label={`Перейти к ответу: ${message.replyTo.authorName}`}
+                ><b>{message.replyTo.authorName}</b><span>{message.replyTo.content || 'Сообщение'}</span></button>}
                 {message.imageUrl && <MessageImage src={message.imageUrl} />}
                 {message.content && <p>{message.content}</p>}
                 <time>{clock(message.createdAt)} {mine && <Check size={12}/>}</time>
@@ -992,27 +1044,6 @@ function ChatWorkspace() {
                   >{reaction.emoji}<span>{reaction.count}</span></button>)}
                 </div>}
               </div>
-              {messageMenuId === message.id && <div
-                ref={messageMenuRef}
-                className={`message-action-panel ${mine ? 'message-action-panel--mine' : ''}`}
-                role="menu"
-                onClick={event => event.stopPropagation()}
-              >
-                <div className="message-quick-reactions">
-                  {QUICK_REACTIONS.map(emoji => <button type="button" key={emoji} aria-label={`Реакция ${emoji}`} onClick={() => void reactToMessage(message, emoji)}>{emoji}</button>)}
-                  <button type="button" className="message-reaction-expand" aria-label="Все реакции" aria-expanded={showAllReactions} onClick={() => setShowAllReactions(value => !value)}><ChevronRight size={17}/></button>
-                </div>
-                {showAllReactions && <div className="message-reaction-picker">
-                  {Array.from(new Set(ALL_REACTIONS)).map(emoji => <button type="button" key={emoji} aria-label={`Реакция ${emoji}`} onClick={() => void reactToMessage(message, emoji)}>{emoji}</button>)}
-                </div>}
-                <div className="message-action-items">
-                  <button role="menuitem" onClick={() => { setReplyTarget(message); closeMessageMenu(); }}><Reply size={17}/> Ответить</button>
-                  <button role="menuitem" onClick={() => void copyMessage(message)}><Copy size={17}/> Копировать</button>
-                  <button role="menuitem" onClick={() => { setForwardTarget(message); closeMessageMenu(); }}><Forward size={17}/> Переслать</button>
-                  <button role="menuitem" onClick={() => void pinMessage(message)}><Pin size={17}/> {message.isPinned ? 'Открепить' : 'Закрепить'}</button>
-                  {mine && <button role="menuitem" className="is-destructive" onClick={() => { setDeleteMessageTarget(message); setConfirmDelete('message'); closeMessageMenu(); }}><Trash2 size={17}/> Удалить</button>}
-                </div>
-              </div>}
             </div>;
           })}</div>}
         </div>
@@ -1025,7 +1056,7 @@ function ChatWorkspace() {
            <div className="composer-main">
              <input ref={imageInputRef} className="composer-file-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={selectImage} aria-label="Выбрать фото"/>
              <button className="composer-attach" type="button" aria-label="Прикрепить фото" title="Прикрепить фото" onClick={() => imageInputRef.current?.click()} disabled={sendMessage.isPending || uploadingImage} data-testid="button-attach-photo"><ImagePlus size={21}/></button>
-              <textarea aria-label="Текст сообщения" value={draft} onChange={e => updateDraft(e.currentTarget.value)} onBlur={() => stopTyping()} onKeyDown={e => { if (preferences.sendMessageOnEnter && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }} placeholder={pendingImage ? 'Подпись к фото…' : 'Напишите сообщение…'} maxLength={4000} rows={1} data-testid="input-message" />
+              <textarea ref={composerInputRef} aria-label="Текст сообщения" value={draft} onChange={e => updateDraft(e.currentTarget.value)} onBlur={() => stopTyping()} onKeyDown={e => { if (preferences.sendMessageOnEnter && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }} placeholder={pendingImage ? 'Подпись к фото…' : 'Напишите сообщение…'} maxLength={4000} rows={1} data-testid="input-message" />
               <span className="composer-count">{draft.length ? `${draft.length}/4000` : preferences.sendMessageOnEnter ? 'Ввод — отправить' : 'Ввод — новая строка'}</span>
              <button className="send-circle" type="submit" disabled={(!draft.trim() && !pendingImage) || sendMessage.isPending || uploadingImage} aria-label="Отправить сообщение" data-testid="button-send-message">{sendMessage.isPending || uploadingImage ? <LoaderCircle className="spin" size={17}/> : <Send size={17}/>}</button>
            </div>
@@ -1040,6 +1071,36 @@ function ChatWorkspace() {
     <button className="chat-compose-fab" type="button" onClick={() => setNewChat(true)} aria-label="Написать сообщение" title="Новое сообщение" data-testid="button-new-chat">
       <PenLine size={22} />
     </button>
+    {messageMenuId && selectedMenuMessage && typeof document !== 'undefined' && createPortal(
+      <div
+        ref={messageMenuRef}
+        className="message-action-panel"
+        style={{ left: `${messageMenuPosition.left}px`, top: `${messageMenuPosition.top}px` }}
+        role="menu"
+        data-testid="message-action-menu"
+        onClick={event => event.stopPropagation()}
+      >
+        <div className="message-quick-reactions">
+          {QUICK_REACTIONS.map(emoji => <button type="button" key={emoji} aria-label={`Реакция ${emoji}`} onClick={() => void reactToMessage(selectedMenuMessage, emoji)}>{emoji}</button>)}
+          <button type="button" className="message-reaction-expand" aria-label="Все реакции" aria-expanded={showAllReactions} onClick={() => setShowAllReactions(value => !value)}><ChevronRight size={17}/></button>
+        </div>
+        {showAllReactions && <div className="message-reaction-picker">
+          {Array.from(new Set(ALL_REACTIONS)).map(emoji => <button type="button" key={emoji} aria-label={`Реакция ${emoji}`} onClick={() => void reactToMessage(selectedMenuMessage, emoji)}>{emoji}</button>)}
+        </div>}
+        <div className="message-action-items">
+          <button role="menuitem" onClick={() => {
+            setReplyTarget(selectedMenuMessage);
+            closeMessageMenu();
+            requestAnimationFrame(() => composerInputRef.current?.focus());
+          }}><Reply size={17}/> Ответить</button>
+          {!selectedMenuMessage.imageUrl && selectedMenuMessage.content.trim() && <button role="menuitem" onClick={() => void copyMessage(selectedMenuMessage)}><Copy size={17}/> Копировать</button>}
+          <button role="menuitem" onClick={() => { setForwardTarget(selectedMenuMessage); closeMessageMenu(); }}><Forward size={17}/> Переслать</button>
+          <button role="menuitem" onClick={() => void pinMessage(selectedMenuMessage)}><Pin size={17}/> {selectedMenuMessage.isPinned ? 'Открепить' : 'Закрепить'}</button>
+          {selectedMenuMessage.authorId === user?.id && <button role="menuitem" className="is-destructive" onClick={() => { setDeleteMessageTarget(selectedMenuMessage); setConfirmDelete('message'); closeMessageMenu(); }}><Trash2 size={17}/> Удалить</button>}
+        </div>
+      </div>,
+      document.body,
+    )}
     {newChat && <div className="modal-backdrop" onPointerDown={e => { if (e.target === e.currentTarget) setNewChat(false); }}><section className="dialog glass-card"><button className="dialog-close" onClick={() => setNewChat(false)} aria-label="Закрыть"><X size={18}/></button><span className="overline">НАЧНИТЕ ЛИЧНУЮ ПЕРЕПИСКУ</span><h2>Найти человека</h2><p>Введите имя пользователя или числовой ID. Профиль останется закрытым, пока вы не напишете первым.</p><div className="username-input"><Search size={17}/><input autoFocus aria-label="Имя пользователя или ID" value={username} onChange={e => setUsername(e.target.value.replace(/^@/, ''))} placeholder="имя пользователя или ID" data-testid="input-find-username"/></div>
       {canSearchUsers(username) && <div className="user-results">{searchUsers.isLoading ? <div className="result-hint">Ищем людей…</div> : searchUsers.isError ? <div className="result-hint">Сейчас поиск недоступен.</div> : searchUsers.data?.length ? searchUsers.data.map(person => <button key={person.id} className="user-result" onClick={() => void beginChat(person.username || person.publicId)} data-testid={`user-result-${person.id}`}><Avatar profile={person} size="sm"/><span><b>{person.displayName}</b><small>{profileIdentifier(person)}</small></span><ArrowLeft size={15}/></button>) : <div className="result-hint">Пользователей с таким именем или ID нет.</div>}</div>}
       {startError && <p className="form-error" role="alert">{startError}</p>}
@@ -1060,7 +1121,7 @@ function ChatWorkspace() {
       </DialogContent>
     </Dialog>
     <AlertDialog open={Boolean(confirmDelete)} onOpenChange={open => { if (!open) { setConfirmDelete(null); setDeleteMessageTarget(null); } }}>
-      <AlertDialogContent className="message-delete-confirm">
+      <AlertDialogContent className="message-delete-confirm" overlayClassName="message-delete-overlay">
         <AlertDialogHeader>
           <AlertDialogTitle>{confirmDelete === 'chat' ? 'Удалить переписку у обоих?' : 'Удалить сообщение?'}</AlertDialogTitle>
           <AlertDialogDescription>{confirmDelete === 'chat'

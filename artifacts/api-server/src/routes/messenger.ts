@@ -516,6 +516,13 @@ router.patch('/messages/:messageId/pin', handleRoute(async (req, res) => {
     .maybeSingle();
   checkError(error);
   if (!data || !(await isMember(data.conversation_id, id))) throw apiError('Сообщение не найдено.', 404);
+  if (isPinned) {
+    const { error: clearError } = await supabaseAdmin.from('dm_messages')
+      .update({ is_pinned: false })
+      .eq('conversation_id', data.conversation_id)
+      .eq('is_pinned', true);
+    checkError(clearError);
+  }
   const { error: updateError } = await supabaseAdmin.from('dm_messages')
     .update({ is_pinned: isPinned })
     .eq('id', data.id);
