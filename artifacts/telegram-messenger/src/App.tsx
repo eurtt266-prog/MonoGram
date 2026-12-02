@@ -18,7 +18,6 @@ import { useForm } from 'react-hook-form';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import NotFound from '@/pages/not-found';
 import { ArrowLeft, ArrowRight, AtSign, Bell, BriefcaseBusiness, Camera, Check, CheckCheck, ChevronDown, ChevronRight, CircleUserRound, Compass, Copy, Crown, Database, Forward, Gift, Hash, ImagePlus, Languages, Laptop, LoaderCircle, LockKeyhole, LogOut, MessageCircle, MoreHorizontal, MoreVertical, PenLine, Pin, Phone, Plus, Reply, Search, Send, Settings2, Shield, Sparkles, Star, Trash2, UserRound, Wallet, X } from 'lucide-react';
@@ -779,6 +778,17 @@ function ChatWorkspace() {
       window.removeEventListener('resize', closeOnScroll);
     };
   }, [messageMenuId]);
+  useEffect(() => {
+    if (!confirmDelete) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setConfirmDelete(null);
+        setDeleteMessageTarget(null);
+      }
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [confirmDelete]);
   useLayoutEffect(() => {
     const panel = messageMenuRef.current;
     if (!panel) return;
@@ -790,8 +800,8 @@ function ChatWorkspace() {
     }
   }, [messageMenuId, messageMenuPosition.left, messageMenuPosition.top, showAllReactions]);
   function openMessageMenu(messageId: string, clientX: number, clientY: number) {
-    const panelWidth = Math.min(320, window.innerWidth - 24);
-    const estimatedHeight = 290;
+    const panelWidth = Math.min(300, window.innerWidth - 24);
+    const estimatedHeight = 270;
     const left = Math.max(12, Math.min(clientX - panelWidth / 2, window.innerWidth - panelWidth - 12));
     const top = clientY - estimatedHeight >= 12
       ? clientY - estimatedHeight
@@ -1120,20 +1130,38 @@ function ChatWorkspace() {
         </div>
       </DialogContent>
     </Dialog>
-    <AlertDialog open={Boolean(confirmDelete)} onOpenChange={open => { if (!open) { setConfirmDelete(null); setDeleteMessageTarget(null); } }}>
-      <AlertDialogContent className="message-delete-confirm" overlayClassName="message-delete-overlay">
-        <AlertDialogHeader>
-          <AlertDialogTitle>{confirmDelete === 'chat' ? 'Удалить переписку у обоих?' : 'Удалить сообщение?'}</AlertDialogTitle>
-          <AlertDialogDescription>{confirmDelete === 'chat'
+    {confirmDelete && typeof document !== 'undefined' && createPortal(
+      <div
+        className="message-delete-overlay"
+        onPointerDown={event => {
+          if (event.target === event.currentTarget) {
+            setConfirmDelete(null);
+            setDeleteMessageTarget(null);
+          }
+        }}
+      >
+        <section
+          className="message-delete-confirm"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="message-delete-title"
+          aria-describedby="message-delete-description"
+        >
+          <h2 id="message-delete-title">{confirmDelete === 'chat' ? 'Удалить переписку у обоих?' : 'Удалить сообщение?'}</h2>
+          <p id="message-delete-description">{confirmDelete === 'chat'
             ? 'Переписка и все её сообщения будут безвозвратно удалены у вас и собеседника.'
-            : 'Это сообщение будет удалено для всех участников переписки.'}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Отмена</AlertDialogCancel>
-          <AlertDialogAction className="message-delete-confirm-action" onClick={() => void confirmDeletion()}>Удалить</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+            : 'Это сообщение будет удалено для всех участников переписки.'}</p>
+          <div className="message-delete-actions">
+            <button type="button" className="message-delete-cancel" autoFocus onClick={() => {
+              setConfirmDelete(null);
+              setDeleteMessageTarget(null);
+            }}>Отмена</button>
+            <button type="button" className="message-delete-confirm-action" onClick={() => void confirmDeletion()}>Удалить</button>
+          </div>
+        </section>
+      </div>,
+      document.body,
+    )}
   </div>;
 }
 
