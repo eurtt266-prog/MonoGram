@@ -18,7 +18,6 @@ import { useForm } from 'react-hook-form';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import NotFound from '@/pages/not-found';
 import { ArrowLeft, ArrowRight, AtSign, Bell, BriefcaseBusiness, Camera, Check, CheckCheck, ChevronDown, ChevronRight, CircleUserRound, Compass, Copy, Crown, Database, Forward, Gift, Hash, ImagePlus, Languages, Laptop, LoaderCircle, LockKeyhole, LogOut, MessageCircle, MoreHorizontal, MoreVertical, PenLine, Pin, Phone, Plus, Reply, Search, Send, Settings2, Shield, Sparkles, Star, Trash2, UserRound, Wallet, X } from 'lucide-react';
 import { formatDistanceToNow, format, isToday, isYesterday } from 'date-fns';
@@ -134,6 +133,40 @@ async function loadAvatarSource(file: File): Promise<{ source: CanvasImageSource
   } catch (error) {
     URL.revokeObjectURL(url);
     throw error;
+  }
+}
+async function uploadAvatarImage(file: File): Promise<Profile> {
+  if (!file.type.startsWith('image/')) throw new Error('Выберите изображение.');
+  const image = await loadAvatarSource(file);
+  try {
+    const size = 200;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Canvas недоступен.');
+
+    const sourceSize = Math.min(image.width, image.height);
+    const sourceX = (image.width - sourceSize) / 2;
+    const sourceY = (image.height - sourceSize) / 2;
+    context.drawImage(image.source, sourceX, sourceY, sourceSize, sourceSize, 0, 0, size, size);
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(value => value ? resolve(value) : reject(new Error('Не удалось обработать изображение.')), 'image/jpeg', 0.7);
+    });
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error('Не удалось прочитать изображение.'));
+      reader.readAsDataURL(blob);
+    });
+
+    return apiRequest<Profile>('/api/messenger/profile/avatar', {
+      method: 'POST',
+      body: JSON.stringify({ dataUrl }),
+    });
+  } finally {
+    image.close();
   }
 }
 const isUserOnline = (lastSeen: Profile['lastSeen']) => {
@@ -592,7 +625,9 @@ function ChatWorkspace() {
   const [replyTarget, setReplyTarget] = useState<DirectMessage | null>(null);
   const [forwardTarget, setForwardTarget] = useState<DirectMessage | null>(null);
   const [forwardSearch, setForwardSearch] = useState('');
+  const [forwardError, setForwardError] = useState('');
   const [forwardingToId, setForwardingToId] = useState('');
+  const forwardSheetRef = useRef<HTMLElement>(null);
   const [confirmDelete, setConfirmDelete] = useState<'chat' | 'message' | null>(null);
   const [deleteMessageTarget, setDeleteMessageTarget] = useState<DirectMessage | null>(null);
   const [leavingMessageIds, setLeavingMessageIds] = useState<Set<string>>(() => new Set());
@@ -774,6 +809,37 @@ function ChatWorkspace() {
       .toLocaleLowerCase('ru')
       .includes(forwardSearch.trim().toLocaleLowerCase('ru').replace(/^@+/, ''))
   ));
+  useEffect(() => {
+    if (!forwardTarget) return;
+    const handleForwardDialogKeys = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !forwardingToId) {
+        setForwardTarget(null);
+        setForwardSearch('');
+        setForwardError('');
+        return;
+      }
+      if (event.key === 'Tab') {
+        const focusable = forwardSheetRef.current?.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled)',
+        );
+        if (!focusable?.length) {
+          event.preventDefault();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', handleForwardDialogKeys);
+    return () => document.removeEventListener('keydown', handleForwardDialogKeys);
+  }, [forwardTarget, forwardingToId]);
   function scrollToMessage(messageId: string) {
     const messageArea = messageAreaRef.current;
     const messageElement = document.getElementById(`message-${messageId}`);
@@ -938,12 +1004,12 @@ function ChatWorkspace() {
       await forwardMessage(forwardTarget.id, targetConversationId);
       setForwardTarget(null);
       setForwardSearch('');
+      setForwardError('');
       setPath(`/chat/${encodeURIComponent(targetConversationId)}`);
       void queryClient.invalidateQueries({ queryKey: messengerKeys.chats(user?.id || '') });
       void queryClient.invalidateQueries({ queryKey: messengerKeys.messages(targetConversationId) });
     } catch (cause) {
-      setError(userError(cause, 'Не удалось переслать сообщение.'));
-      setErrorCanRetrySend(false);
+      setForwardError(userError(cause, 'Не удалось переслать сообщение.'));
     } finally {
       setForwardingToId('');
     }
@@ -1186,7 +1252,7 @@ function ChatWorkspace() {
             requestAnimationFrame(() => composerInputRef.current?.focus());
           }}><Reply size={17}/> Ответить</button>
           {!selectedMenuMessage.imageUrl && selectedMenuMessage.content.trim() && <button role="menuitem" onClick={() => void copyMessage(selectedMenuMessage)}><Copy size={17}/> Копировать</button>}
-          <button role="menuitem" onClick={() => { setForwardTarget(selectedMenuMessage); setForwardSearch(''); closeMessageMenu(); }}><Forward size={17}/> Переслать</button>
+          <button role="menuitem" onClick={() => { setForwardTarget(selectedMenuMessage); setForwardSearch(''); setForwardError(''); closeMessageMenu(); }}><Forward size={17}/> Переслать</button>
           <button role="menuitem" onClick={() => void pinMessage(selectedMenuMessage)}><Pin size={17}/> {selectedMenuMessage.isPinned ? 'Открепить' : 'Закрепить'}</button>
           {selectedMenuMessage.authorId === user?.id && <button role="menuitem" className="is-destructive" onClick={() => { setDeleteMessageTarget(selectedMenuMessage); setConfirmDelete('message'); closeMessageMenu(); }}><Trash2 size={17}/> Удалить</button>}
         </div>
@@ -1198,44 +1264,69 @@ function ChatWorkspace() {
       {startError && <p className="form-error" role="alert">{startError}</p>}
       <button className="primary-button full-button" onClick={() => void beginChat()} disabled={!username.trim() || startConversation.isPending} data-testid="button-start-conversation">{startConversation.isPending ? <LoaderCircle className="spin" size={16}/> : <MessageCircle size={16}/>} Начать переписку</button>
     </section></div>}
-    <Dialog open={Boolean(forwardTarget)} onOpenChange={open => {
-      if (!open && !forwardingToId) {
-        setForwardTarget(null);
-        setForwardSearch('');
-      }
-    }}>
-      <DialogContent className="message-forward-dialog" overlayClassName="message-forward-overlay">
-        <div className="message-forward-header">
-          <DialogTitle>Переслать сообщение</DialogTitle>
-          <DialogDescription>Выберите чат, чтобы отправить сообщение и перейти к переписке.</DialogDescription>
-        </div>
-        {forwardTarget && <div className="message-forward-preview">
-          <Forward size={16}/>
-          <span>{forwardTarget.content || (forwardTarget.imageUrl ? 'Фото' : 'Сообщение')}</span>
-        </div>}
-        <label className="message-forward-search">
-          <Search size={17}/>
-          <input
-            type="search"
-            value={forwardSearch}
-            onChange={event => setForwardSearch(event.currentTarget.value)}
-            placeholder="Поиск чатов"
-            aria-label="Поиск чатов для пересылки"
-          />
-        </label>
-        <div className="message-forward-list">
-          {forwardChats.map(chat => <button type="button" className="message-forward-chat" key={chat.id} onClick={() => void sendForward(chat.id)} disabled={Boolean(forwardingToId)}>
-            <Avatar profile={chat.person} size="sm"/>
-            <span className="message-forward-chat-copy">
-              <b>{chat.person.displayName}</b>
-              <small>{chat.lastMessage?.content || (chat.lastMessage?.imageUrl ? 'Фото' : profileIdentifier(chat.person))}</small>
-            </span>
-            {forwardingToId === chat.id ? <LoaderCircle className="spin" size={17}/> : <ArrowRight size={17}/>}
-          </button>)}
-          {forwardChats.length === 0 && <p>{chats.some(chat => chat.id !== id) ? 'Чаты не найдены.' : 'Нет других чатов для пересылки.'}</p>}
-        </div>
-      </DialogContent>
-    </Dialog>
+    {forwardTarget && typeof document !== 'undefined' && createPortal(
+      <div
+        className="message-forward-overlay"
+        onPointerDown={event => {
+          if (event.target === event.currentTarget && !forwardingToId) {
+            setForwardTarget(null);
+            setForwardSearch('');
+            setForwardError('');
+          }
+        }}
+      >
+        <section
+          ref={forwardSheetRef}
+          className="message-forward-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="message-forward-title"
+          onPointerDown={event => event.stopPropagation()}
+        >
+          <header className="message-forward-header">
+            <div>
+              <span className="overline">ПЕРЕСЛАТЬ СООБЩЕНИЕ</span>
+              <h2 id="message-forward-title">Выберите чат</h2>
+            </div>
+            <button type="button" className="message-forward-close" onClick={() => {
+              if (!forwardingToId) {
+                setForwardTarget(null);
+                setForwardSearch('');
+                setForwardError('');
+              }
+            }} disabled={Boolean(forwardingToId)} aria-label="Закрыть список чатов"><X size={19}/></button>
+          </header>
+          <div className="message-forward-preview">
+            {forwardTarget.imageUrl && <img src={forwardTarget.imageUrl} alt="" />}
+            <span>{forwardTarget.content || (forwardTarget.imageUrl ? 'Фото' : 'Сообщение')}</span>
+          </div>
+          {forwardError && <p className="message-forward-error" role="alert">{forwardError}</p>}
+          <label className="message-forward-search">
+            <Search size={17}/>
+            <input
+              type="search"
+              value={forwardSearch}
+              onChange={event => setForwardSearch(event.currentTarget.value)}
+              placeholder="Поиск"
+              aria-label="Поиск чатов для пересылки"
+              autoFocus
+            />
+          </label>
+          <div className="message-forward-list" aria-label="Чаты">
+            {forwardChats.map(chat => <button type="button" className="message-forward-chat" key={chat.id} onClick={() => void sendForward(chat.id)} disabled={Boolean(forwardingToId)}>
+              <Avatar profile={chat.person} size="md"/>
+              <span className="message-forward-chat-copy">
+                <b>{chat.person.displayName}</b>
+                <small>{chat.lastMessage?.content || (chat.lastMessage?.imageUrl ? 'Фото' : profileIdentifier(chat.person))}</small>
+              </span>
+              {forwardingToId === chat.id ? <LoaderCircle className="spin" size={18}/> : <ArrowRight size={18}/>}
+            </button>)}
+            {forwardChats.length === 0 && <p>{chats.some(chat => chat.id !== id) ? 'Чаты не найдены.' : 'Нет других чатов для пересылки.'}</p>}
+          </div>
+        </section>
+      </div>,
+      document.body,
+    )}
     {confirmDelete && typeof document !== 'undefined' && createPortal(
       <div
         className="message-delete-overlay"
@@ -1440,37 +1531,7 @@ function ProfilePage() {
     setUploadingAvatar(true);
     form.clearErrors('root');
     try {
-      const image = await loadAvatarSource(file);
-      const size = 200;
-      const canvas = document.createElement('canvas');
-      canvas.width = size;
-      canvas.height = size;
-      const context = canvas.getContext('2d');
-      if (!context) {
-        image.close();
-        throw new Error('Canvas недоступен.');
-      }
-
-      const sourceSize = Math.min(image.width, image.height);
-      const sourceX = (image.width - sourceSize) / 2;
-      const sourceY = (image.height - sourceSize) / 2;
-      context.drawImage(image.source, sourceX, sourceY, sourceSize, sourceSize, 0, 0, size, size);
-      image.close();
-
-      const blob = await new Promise<Blob>((resolve, reject) => {
-        canvas.toBlob(value => value ? resolve(value) : reject(new Error('Не удалось обработать изображение.')), 'image/jpeg', 0.7);
-      });
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(new Error('Не удалось прочитать изображение.'));
-        reader.readAsDataURL(blob);
-      });
-
-      const updatedProfile = await apiRequest<Profile>('/api/messenger/profile/avatar', {
-        method: 'POST',
-        body: JSON.stringify({ dataUrl }),
-      });
+      const updatedProfile = await uploadAvatarImage(file);
       client.setQueryData(messengerKeys.profile(user.id), updatedProfile);
       void client.invalidateQueries({ queryKey: messengerKeys.chats(user.id) });
       setSaved(true);
@@ -2144,6 +2205,11 @@ function SettingsPage() {
   const settingsMenuRef = useDismissOnOutside<HTMLDivElement>(menuOpen, () => setMenuOpen(false));
   const [confirmCacheClear, setConfirmCacheClear] = useState(false);
   const section = path.startsWith('/settings/') ? path.slice('/settings/'.length).split('/')[0] : '';
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [avatarError, setAvatarError] = useState('');
+  const displayedProfile = profile && avatarPreview ? { ...profile, avatarUrl: avatarPreview } : profile;
   const normalizedSearch = searchTerm.trim().toLocaleLowerCase('ru');
   const matches = (value: string) => !normalizedSearch || value.toLocaleLowerCase('ru').includes(normalizedSearch);
   type SettingsMenuRow = {
@@ -2175,6 +2241,32 @@ function SettingsPage() {
   ];
   const visibleSettingsRows = settingsRows.filter(item => matches(`${item.label} ${item.description} ${item.value || ''}`));
   const visibleMoneyRows = moneyRows.filter(item => matches(`${item.label} ${item.description} ${item.value || ''}`));
+
+  useEffect(() => {
+    if (!avatarPreview) return;
+    return () => URL.revokeObjectURL(avatarPreview);
+  }, [avatarPreview]);
+
+  async function selectSettingsAvatar(file: File) {
+    if (!user) return;
+    if (!file.type.startsWith('image/')) {
+      setAvatarError('Выберите изображение.');
+      return;
+    }
+    setAvatarError('');
+    setAvatarPreview(URL.createObjectURL(file));
+    setUploadingAvatar(true);
+    try {
+      const updatedProfile = await uploadAvatarImage(file);
+      client.setQueryData(messengerKeys.profile(user.id), updatedProfile);
+      void client.invalidateQueries({ queryKey: messengerKeys.chats(user.id) });
+    } catch (cause) {
+      setAvatarError(userError(cause, 'Не удалось загрузить аватарку.'));
+    } finally {
+      setAvatarPreview(null);
+      setUploadingAvatar(false);
+    }
+  }
 
   async function logout() {
     setError('');
@@ -2425,6 +2517,18 @@ function SettingsPage() {
   }
 
   return <div className="page-content mono-page">
+    <input
+      ref={avatarInputRef}
+      className="tg-profile-avatar-input"
+      type="file"
+      accept="image/jpeg,image/png,image/webp"
+      aria-label="Выбрать фото профиля"
+      onChange={event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (file) void selectSettingsAvatar(file);
+      }}
+    />
     <header className="mono-screen-header">
       <span className="mono-screen-header-spacer" aria-hidden="true"/>
       <h1>Настройки</h1>
@@ -2438,12 +2542,24 @@ function SettingsPage() {
       </div>
     </header>
     <section className="mono-settings-user" aria-label="Профиль пользователя">
-      <button className="mono-settings-avatar-button" type="button" onClick={() => setPath('/profile')} aria-label="Открыть профиль">
-        <Avatar profile={profile} size="lg"/>
-        <span className="mono-settings-camera"><Camera size={16}/></span>
-      </button>
+      <div className="mono-settings-avatar-wrap">
+        <button className="mono-settings-avatar-button" type="button" onClick={() => setPath('/profile')} aria-label="Открыть профиль">
+          <Avatar profile={displayedProfile} size="lg"/>
+        </button>
+        <button
+          className="mono-settings-camera"
+          type="button"
+          onClick={() => avatarInputRef.current?.click()}
+          disabled={uploadingAvatar}
+          aria-label={uploadingAvatar ? 'Загружаем фото профиля' : 'Выбрать фото профиля'}
+          title={uploadingAvatar ? 'Загружаем…' : 'Выбрать фото'}
+        >
+          {uploadingAvatar ? <LoaderCircle className="spin" size={16}/> : <Camera size={16}/>}
+        </button>
+      </div>
       <b>{profile?.displayName || 'Пользователь'}</b>
       <span>{formatPhone(user?.phone)} · ID {profile?.publicId || '—'}</span>
+      {avatarError && <p className="form-error" role="alert">{avatarError}</p>}
     </section>
     {searchOpen && <label className="mono-settings-search">
       <Search size={17} aria-hidden="true"/>
