@@ -591,6 +591,8 @@ function ChatWorkspace() {
   const ignoreNextMessageRowClickRef = useRef(false);
   const [replyTarget, setReplyTarget] = useState<DirectMessage | null>(null);
   const [forwardTarget, setForwardTarget] = useState<DirectMessage | null>(null);
+  const [forwardSearch, setForwardSearch] = useState('');
+  const [forwardingToId, setForwardingToId] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<'chat' | 'message' | null>(null);
   const [deleteMessageTarget, setDeleteMessageTarget] = useState<DirectMessage | null>(null);
   const [leavingMessageIds, setLeavingMessageIds] = useState<Set<string>>(() => new Set());
@@ -766,6 +768,24 @@ function ChatWorkspace() {
   const messages = messagesQuery.data || [];
   const selectedMenuMessage = messages.find(message => message.id === messageMenuId);
   const pinnedMessage = [...messages].reverse().find(message => message.isPinned);
+  const forwardChats = chats.filter(chat => (
+    chat.id !== id
+    && `${chat.person.displayName} ${chat.person.username || ''} ${chat.person.publicId}`
+      .toLocaleLowerCase('ru')
+      .includes(forwardSearch.trim().toLocaleLowerCase('ru').replace(/^@+/, ''))
+  ));
+  function scrollToMessage(messageId: string) {
+    const messageArea = messageAreaRef.current;
+    const messageElement = document.getElementById(`message-${messageId}`);
+    if (!messageArea || !messageElement) return;
+    const areaRect = messageArea.getBoundingClientRect();
+    const messageRect = messageElement.getBoundingClientRect();
+    const messageTop = messageArea.scrollTop + messageRect.top - areaRect.top;
+    messageArea.scrollTo({
+      top: messageTop - (messageArea.clientHeight - messageRect.height) / 2,
+      behavior: 'smooth',
+    });
+  }
   useEffect(() => {
     if (!messageMenuId) return;
     const handlePointerDown = (event: PointerEvent) => {
@@ -912,17 +932,20 @@ function ChatWorkspace() {
     }
   }
   async function sendForward(targetConversationId: string) {
-    if (!forwardTarget) return;
+    if (!forwardTarget || forwardingToId) return;
+    setForwardingToId(targetConversationId);
     try {
       await forwardMessage(forwardTarget.id, targetConversationId);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: messengerKeys.chats(user?.id || '') }),
-        queryClient.invalidateQueries({ queryKey: messengerKeys.messages(targetConversationId) }),
-      ]);
       setForwardTarget(null);
+      setForwardSearch('');
+      setPath(`/chat/${encodeURIComponent(targetConversationId)}`);
+      void queryClient.invalidateQueries({ queryKey: messengerKeys.chats(user?.id || '') });
+      void queryClient.invalidateQueries({ queryKey: messengerKeys.messages(targetConversationId) });
     } catch (cause) {
       setError(userError(cause, 'Не удалось переслать сообщение.'));
       setErrorCanRetrySend(false);
+    } finally {
+      setForwardingToId('');
     }
   }
   return <div className={`chat-layout ${id ? 'chat-open' : ''}`}>
@@ -1055,7 +1078,7 @@ function ChatWorkspace() {
          {pinnedMessage && <button
            type="button"
            className="message-pinned-bar"
-           onClick={() => document.getElementById(`message-${pinnedMessage.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+           onClick={() => scrollToMessage(pinnedMessage.id)}
            aria-label="Перейти к закреплённому сообщению"
          >
            <Pin size={16}/>
@@ -1084,7 +1107,7 @@ function ChatWorkspace() {
                 {message.replyTo && <button
                   type="button"
                   className="message-reply-preview"
-                  onClick={() => document.getElementById(`message-${message.replyTo?.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                  onClick={() => message.replyTo && scrollToMessage(message.replyTo.id)}
                   aria-label={`Перейти к ответу: ${message.replyTo.authorName}`}
                 ><b>{message.replyTo.authorName}</b><span>{message.replyTo.content || 'Сообщение'}</span></button>}
                 {message.imageUrl && <MessageImage src={message.imageUrl} />}
@@ -1163,7 +1186,7 @@ function ChatWorkspace() {
             requestAnimationFrame(() => composerInputRef.current?.focus());
           }}><Reply size={17}/> Ответить</button>
           {!selectedMenuMessage.imageUrl && selectedMenuMessage.content.trim() && <button role="menuitem" onClick={() => void copyMessage(selectedMenuMessage)}><Copy size={17}/> Копировать</button>}
-          <button role="menuitem" onClick={() => { setForwardTarget(selectedMenuMessage); closeMessageMenu(); }}><Forward size={17}/> Переслать</button>
+          <button role="menuitem" onClick={() => { setForwardTarget(selectedMenuMessage); setForwardSearch(''); closeMessageMenu(); }}><Forward size={17}/> Переслать</button>
           <button role="menuitem" onClick={() => void pinMessage(selectedMenuMessage)}><Pin size={17}/> {selectedMenuMessage.isPinned ? 'Открепить' : 'Закрепить'}</button>
           {selectedMenuMessage.authorId === user?.id && <button role="menuitem" className="is-destructive" onClick={() => { setDeleteMessageTarget(selectedMenuMessage); setConfirmDelete('message'); closeMessageMenu(); }}><Trash2 size={17}/> Удалить</button>}
         </div>
@@ -1175,17 +1198,41 @@ function ChatWorkspace() {
       {startError && <p className="form-error" role="alert">{startError}</p>}
       <button className="primary-button full-button" onClick={() => void beginChat()} disabled={!username.trim() || startConversation.isPending} data-testid="button-start-conversation">{startConversation.isPending ? <LoaderCircle className="spin" size={16}/> : <MessageCircle size={16}/>} Начать переписку</button>
     </section></div>}
-    <Dialog open={Boolean(forwardTarget)} onOpenChange={open => { if (!open) setForwardTarget(null); }}>
+    <Dialog open={Boolean(forwardTarget)} onOpenChange={open => {
+      if (!open && !forwardingToId) {
+        setForwardTarget(null);
+        setForwardSearch('');
+      }
+    }}>
       <DialogContent className="message-forward-dialog" overlayClassName="message-forward-overlay">
-        <DialogTitle>Переслать сообщение</DialogTitle>
-        <DialogDescription>{forwardTarget?.content || (forwardTarget?.imageUrl ? 'Фото' : 'Выберите чат получателя.')}</DialogDescription>
+        <div className="message-forward-header">
+          <DialogTitle>Переслать сообщение</DialogTitle>
+          <DialogDescription>Выберите чат, чтобы отправить сообщение и перейти к переписке.</DialogDescription>
+        </div>
+        {forwardTarget && <div className="message-forward-preview">
+          <Forward size={16}/>
+          <span>{forwardTarget.content || (forwardTarget.imageUrl ? 'Фото' : 'Сообщение')}</span>
+        </div>}
+        <label className="message-forward-search">
+          <Search size={17}/>
+          <input
+            type="search"
+            value={forwardSearch}
+            onChange={event => setForwardSearch(event.currentTarget.value)}
+            placeholder="Поиск чатов"
+            aria-label="Поиск чатов для пересылки"
+          />
+        </label>
         <div className="message-forward-list">
-          {chats.filter(chat => chat.id !== id).map(chat => <button type="button" className="message-forward-chat" key={chat.id} onClick={() => void sendForward(chat.id)}>
+          {forwardChats.map(chat => <button type="button" className="message-forward-chat" key={chat.id} onClick={() => void sendForward(chat.id)} disabled={Boolean(forwardingToId)}>
             <Avatar profile={chat.person} size="sm"/>
-            <span><b>{chat.person.displayName}</b><small>{profileIdentifier(chat.person)}</small></span>
-            <Forward size={17}/>
+            <span className="message-forward-chat-copy">
+              <b>{chat.person.displayName}</b>
+              <small>{chat.lastMessage?.content || (chat.lastMessage?.imageUrl ? 'Фото' : profileIdentifier(chat.person))}</small>
+            </span>
+            {forwardingToId === chat.id ? <LoaderCircle className="spin" size={17}/> : <ArrowRight size={17}/>}
           </button>)}
-          {chats.filter(chat => chat.id !== id).length === 0 && <p>Нет других чатов для пересылки.</p>}
+          {forwardChats.length === 0 && <p>{chats.some(chat => chat.id !== id) ? 'Чаты не найдены.' : 'Нет других чатов для пересылки.'}</p>}
         </div>
       </DialogContent>
     </Dialog>
