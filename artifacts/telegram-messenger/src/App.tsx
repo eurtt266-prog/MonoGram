@@ -19,7 +19,7 @@ import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import NotFound from '@/pages/not-found';
-import { ArrowLeft, ArrowRight, AtSign, Bell, BriefcaseBusiness, Camera, Check, CheckCheck, ChevronDown, ChevronRight, CircleUserRound, Compass, Copy, Crown, Database, Forward, Gift, Hash, ImagePlus, Languages, Laptop, LoaderCircle, LockKeyhole, LogOut, MessageCircle, MoreHorizontal, MoreVertical, PenLine, Pin, Phone, Plus, Reply, Search, Send, Settings2, Shield, Sparkles, Star, Trash2, UserRound, Wallet, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, AtSign, Bell, BriefcaseBusiness, Camera, Check, CheckCheck, ChevronDown, ChevronRight, CircleUserRound, Compass, Copy, Crown, Database, Forward, Gift, Hash, ImagePlus, Languages, Laptop, LoaderCircle, LockKeyhole, LogOut, MessageCircle, Mic, MoreVertical, PenLine, Pin, Phone, Plus, Reply, Search, Send, Settings2, Shield, Sparkles, Star, Trash2, UserRound, Wallet, X } from 'lucide-react';
 import { formatDistanceToNow, format, isToday, isYesterday } from 'date-fns';
 import { ru } from 'date-fns/locale';
 import './auth-screen.css';
@@ -1129,9 +1129,10 @@ function ChatWorkspace() {
       {current ? <>
          <header className="chat-topbar glass-surface" ref={conversationDetailsRef}>
           <button className="mobile-back" onClick={() => setPath('/')} aria-label="Назад к перепискам" data-testid="button-back-chats"><ArrowLeft size={19}/></button>
-          <Avatar profile={current.person} size="sm"/>
-          <div className="chat-top-person"><b>{current.person.displayName}</b><span className={peerIsTyping ? 'chat-typing-status' : isUserOnline(current.person.lastSeen) ? 'presence-online' : ''}>{peerIsTyping ? 'печатает…' : userPresenceLabel(current.person.lastSeen)}</span></div>
-          <button className="quiet-icon" onClick={() => setShowConversationDetails(value => !value)} aria-label="Информация о собеседнике" aria-expanded={showConversationDetails} data-testid="button-conversation-options"><MoreHorizontal size={20}/></button>
+          <div className="chat-topbar-center">
+            <div className="chat-top-person"><b>{current.person.displayName}</b><span className={peerIsTyping ? 'chat-typing-status' : isUserOnline(current.person.lastSeen) ? 'presence-online' : ''}>{peerIsTyping ? 'печатает…' : userPresenceLabel(current.person.lastSeen)}</span></div>
+          </div>
+          <button className="quiet-icon chat-top-avatar" onClick={() => setShowConversationDetails(value => !value)} aria-label="Информация о собеседнике" aria-expanded={showConversationDetails} data-testid="button-conversation-options"><Avatar profile={current.person} size="sm"/></button>
           {showConversationDetails && <div className="conversation-details">
             <b>{current.person.displayName}</b><span>{profileIdentifier(current.person)}</span>
             {current.person.bio && <p>{current.person.bio}</p>}
@@ -1203,9 +1204,22 @@ function ChatWorkspace() {
            <div className="composer-main">
              <input ref={imageInputRef} className="composer-file-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={selectImage} aria-label="Выбрать фото"/>
              <button className="composer-attach" type="button" aria-label="Прикрепить фото" title="Прикрепить фото" onClick={() => imageInputRef.current?.click()} disabled={sendMessage.isPending || uploadingImage} data-testid="button-attach-photo"><ImagePlus size={21}/></button>
+             <div className="composer-entry">
               <textarea ref={composerInputRef} aria-label="Текст сообщения" value={draft} onChange={e => updateDraft(e.currentTarget.value)} onBlur={() => stopTyping()} onKeyDown={e => { if (preferences.sendMessageOnEnter && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }} placeholder={pendingImage ? 'Подпись к фото…' : 'Напишите сообщение…'} maxLength={4000} rows={1} data-testid="input-message" />
               <span className="composer-count">{draft.length ? `${draft.length}/4000` : preferences.sendMessageOnEnter ? 'Ввод — отправить' : 'Ввод — новая строка'}</span>
-             <button className="send-circle" type="submit" disabled={(!draft.trim() && !pendingImage) || sendMessage.isPending || uploadingImage} aria-label="Отправить сообщение" data-testid="button-send-message">{sendMessage.isPending || uploadingImage ? <LoaderCircle className="spin" size={17}/> : <Send size={17}/>}</button>
+              <button
+                className={`send-circle ${draft.trim() || pendingImage ? 'send-circle--ready' : 'send-circle--microphone'}`}
+                type={draft.trim() || pendingImage ? 'submit' : 'button'}
+                disabled={(!draft.trim() && !pendingImage) || sendMessage.isPending || uploadingImage}
+                aria-label={draft.trim() || pendingImage ? 'Отправить сообщение' : 'Голосовые сообщения недоступны'}
+                title={draft.trim() || pendingImage ? 'Отправить сообщение' : 'Голосовые сообщения недоступны'}
+                data-testid="button-send-message"
+              >
+                {sendMessage.isPending || uploadingImage
+                  ? <LoaderCircle className="spin" size={17}/>
+                  : draft.trim() || pendingImage ? <Send size={17}/> : <Mic size={19}/>}
+              </button>
+             </div>
            </div>
          </form>
         {error && <div className="inline-error" role="alert">{error}{errorCanRetrySend && <button onClick={() => void send()} data-testid="button-retry-message">Попробовать снова</button>}</div>}
